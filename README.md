@@ -1,6 +1,12 @@
 # MT.Milestones
 
-`MT.Milestones` 是 .NET 10 與 ABP 10.7 的業務里程碑模組。使用端可記下單據的處理時間、結果和摘要，再由 ABP 後台依單號或實體 ID 查閱歷程。
+`MT.Milestones` 是業務里程碑模組。使用端可記下單據的處理時間、結果和摘要，再由 ABP 後台依單號或實體 ID 查閱歷程。
+
+## 版本相容性
+
+此相容版以 **.NET 9／ABP Framework 9.2.4** 為目標，可導入採用此版本組合的既有 ABP 主機。使用原始碼建置 `MT.Milestones.slnx` 時，使用 .NET 9.0.200 以上的 .NET 9 SDK。
+
+`.NET 10／ABP 10.7` 的套件與原始碼可在 Git 的 `feature/milestone-rejection` 分支查閱。Microsoft 已於 2026 年 11 月 10 日結束 .NET 9 支援。 [Microsoft .NET 支援生命週期](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)
 
 ## 接入記錄與儲存
 
@@ -86,4 +92,4 @@ await recorder.RecordRejectionAsync(
 
 在角色權限中授予「業務里程碑」群組下的「查閱里程碑」(`Milestones.View`)。有權限的使用者可從「管理 → 業務里程碑」查閱目前租戶的所有單據歷程。實體類型搭配完整單號或實體 ID 查詢，結果依發生時間由早到晚排列。
 
-開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此版本為 `0.1.0-preview.3`。
+開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此相容版為 `0.1.0-preview.4`。

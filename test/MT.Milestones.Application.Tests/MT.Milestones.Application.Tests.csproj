@@ -3,7 +3,6 @@
   <Import Project="..\..\common.props" />
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <RootNamespace>MT.Milestones</RootNamespace>
   </PropertyGroup>

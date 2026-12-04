@@ -1,4 +1,6 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using System;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Volo.Abp;
@@ -10,7 +12,7 @@ using Volo.Abp.Modularity;
 
 namespace MT.Milestones.EntityFrameworkCore;
 
-/// <summary>使用可共用記憶體資料庫的不同連線，測試宿主取代及獨立實體交易。</summary>
+/// <summary>以可共用的 SQLite 記憶體資料庫測試宿主取代及獨立交易。</summary>
 [DependsOn(
     typeof(MilestonesApplicationTestModule),
     typeof(MilestonesEntityFrameworkCoreModule),
@@ -18,16 +20,13 @@ namespace MT.Milestones.EntityFrameworkCore;
 )]
 public class MilestonesEntityFrameworkCoreTestModule : AbpModule
 {
-    private AbpUnitTestSqliteDatabase? _database;
+    private SqliteConnection? _databaseKeeper;
 
-    /// <summary>建立 SQLite 資料表、宿主 DbContext、測試權限來源及採購單里程碑定義。</summary>
+    /// <summary>配置測試資料庫、宿主 DbContext、權限來源及採購單里程碑定義。</summary>
     /// <param name="context">目前模組的依賴注入設定內容。</param>
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
-        _database = new AbpUnitTestSqliteDatabase();
-        using var bootstrap = new MilestonesTestDbContext(
-            new DbContextOptionsBuilder<MilestonesTestDbContext>().UseSqlite(_database.ConnectionString).Options);
-        _database.CreateTables(bootstrap);
+        var connectionString = CreateDatabase();
 
         context.Services.AddAbpDbContext<MilestonesTestDbContext>(
             options => options.ReplaceDbContext<IMilestonesDbContext>());
@@ -35,7 +34,7 @@ public class MilestonesEntityFrameworkCoreTestModule : AbpModule
 
         Configure<AbpDbConnectionOptions>(options =>
         {
-            options.ConnectionStrings.Default = _database.ConnectionString;
+            options.ConnectionStrings.Default = connectionString;
         });
         Configure<AbpDbContextOptions>(options => options.UseSqlite());
 
@@ -46,10 +45,41 @@ public class MilestonesEntityFrameworkCoreTestModule : AbpModule
         });
     }
 
-    /// <summary>在測試宿主關閉後釋放共用記憶體資料庫。</summary>
+    /// <summary>在測試宿主關閉後釋放維持記憶體資料庫的連線。</summary>
     /// <param name="context">正在關閉的 ABP 應用程式。</param>
     public override void OnApplicationShutdown(ApplicationShutdownContext context)
     {
-        _database?.Dispose();
+        _databaseKeeper?.Dispose();
+    }
+
+    /// <summary>建立具獨立名稱的記憶體資料庫，並開啟保留此資料庫的連線。</summary>
+    /// <returns>工作單元用來開啟獨立連線的共用資料庫連線字串。</returns>
+    /// <exception cref="SqliteException">SQLite 無法建立資料庫或資料表。</exception>
+    private string CreateDatabase()
+    {
+        var connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = $"milestones-tests-{Guid.NewGuid():N}",
+            Mode = SqliteOpenMode.Memory,
+            Cache = SqliteCacheMode.Shared,
+            Pooling = false
+        }.ToString();
+
+        var keeper = new SqliteConnection(connectionString);
+        try
+        {
+            keeper.Open();
+            using var bootstrap = new MilestonesTestDbContext(
+                new DbContextOptionsBuilder<MilestonesTestDbContext>().UseSqlite(connectionString).Options);
+            bootstrap.Database.EnsureCreated();
+
+            _databaseKeeper = keeper;
+            return connectionString;
+        }
+        catch
+        {
+            keeper.Dispose();
+            throw;
+        }
     }
 }
