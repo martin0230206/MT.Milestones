@@ -1,11 +1,195 @@
-﻿@page
-@using Microsoft.Extensions.Localization
+@page
+@using System.Globalization
+@using System.Linq
+@using Microsoft.AspNetCore.Mvc.Localization
+@using Microsoft.AspNetCore.Mvc.Rendering
+@using MT.Milestones
 @using MT.Milestones.Localization
+@using MT.Milestones.Web.Menus
 @using MT.Milestones.Web.Pages.Milestones
-@model MT.Milestones.Web.Pages.Milestones.IndexModel
-@inject IStringLocalizer<MilestonesResource> L
+@using Volo.Abp.AspNetCore.Mvc.UI.Layout
+@using Volo.Abp.AspNetCore.Mvc.UI.Theming
+@using Volo.Abp.UI.Navigation.Localization.Resource
+@model IndexModel
+@inject IHtmlLocalizer<MilestonesResource> L
+@inject IHtmlLocalizer<AbpUiNavigationResource> NavigationLocalizer
+@inject IPageLayout PageLayout
+@inject IThemeManager ThemeManager
 
 @{
+    Layout = ThemeManager.CurrentTheme.GetLayout(StandardLayouts.Application);
+    PageLayout.Content.Title = L["Menu:Milestones"].Value;
+    PageLayout.Content.BreadCrumb.Add(NavigationLocalizer["Menu:Administration"].Value);
+    PageLayout.Content.BreadCrumb.Add(L["Menu:Milestones"].Value);
+    PageLayout.Content.MenuItemName = MilestonesMenus.Timeline;
+
+    var hasEntityTypes = Model.EntityTypes.Count > 0;
+    var entityTypes = Model.EntityTypes.Select(type => new SelectListItem(type, type));
+    var queryModes = new[]
+    {
+        new SelectListItem(L["MilestonesPage:BusinessKey"].Value, IndexModel.ByBusinessKey),
+        new SelectListItem(L["MilestonesPage:EntityId"].Value, IndexModel.ByEntityId)
+    };
+    var queryByEntityId = Model.QueryMode == IndexModel.ByEntityId;
+    var queryValueLabel = queryByEntityId ? L["MilestonesPage:EntityId"].Value : L["MilestonesPage:BusinessKey"].Value;
+    var queryValuePlaceholder = queryByEntityId
+        ? L["MilestonesPage:EntityIdPlaceholder"].Value
+        : L["MilestonesPage:BusinessKeyPlaceholder"].Value;
+    var counterpartValues = Model.Timeline
+        .Select(item => queryByEntityId ? item.BusinessKey : item.EntityId)
+        .Distinct()
+        .Take(2)
+        .ToArray();
+    var counterpartLabel = queryByEntityId ? L["MilestonesPage:BusinessKey"].Value : L["MilestonesPage:EntityId"].Value;
 }
-<h1>Milestones</h1>
-<p>@L["SamplePageMessage"]</p>
+
+@section scripts {
+    <abp-script src="/Pages/Milestones/Index.js" />
+}
+
+<p class="text-body-secondary">@L["MilestonesPage:Introduction"]</p>
+
+<abp-card class="mb-3">
+    <abp-card-header>
+        <h2 class="h5 mb-0">@L["MilestonesPage:QueryConditions"]</h2>
+    </abp-card-header>
+    <abp-card-body>
+        @if (!hasEntityTypes)
+        {
+            <p class="text-body-secondary mb-0">@L["MilestonesPage:NoEntityTypes"]</p>
+        }
+        else
+        {
+            <form method="get" asp-page="/Milestones/Index" id="milestones-query-form"
+                  data-business-key-label="@L["MilestonesPage:BusinessKey"].Value"
+                  data-entity-id-label="@L["MilestonesPage:EntityId"].Value"
+                  data-business-key-placeholder="@L["MilestonesPage:BusinessKeyPlaceholder"].Value"
+                  data-entity-id-placeholder="@L["MilestonesPage:EntityIdPlaceholder"].Value"
+                  data-business-key-max-length="@MilestoneConsts.MaxBusinessKeyLength"
+                  data-entity-id-max-length="@MilestoneConsts.MaxEntityIdLength"
+                  data-entity-id-mode="@IndexModel.ByEntityId">
+                <input type="hidden" name="Search" value="true" />
+                <div class="row g-3 align-items-lg-end">
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <label class="form-label" asp-for="EntityType">@L["MilestonesPage:EntityType"]</label>
+                        <select class="form-select" asp-for="EntityType" asp-items="entityTypes"
+                                aria-describedby="milestones-entity-type-error" required>
+                            <option value="">@L["MilestonesPage:SelectEntityType"]</option>
+                        </select>
+                        <span asp-validation-for="EntityType" class="text-danger" id="milestones-entity-type-error"></span>
+                    </div>
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <label class="form-label" asp-for="QueryMode">@L["MilestonesPage:QueryMode"]</label>
+                        <select class="form-select" asp-for="QueryMode" asp-items="queryModes"
+                                aria-describedby="milestones-query-mode-error" required></select>
+                        <span asp-validation-for="QueryMode" class="text-danger" id="milestones-query-mode-error"></span>
+                    </div>
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <label class="form-label" asp-for="QueryValue">@queryValueLabel</label>
+                        <input class="form-control" asp-for="QueryValue" placeholder="@queryValuePlaceholder"
+                               maxlength="@(queryByEntityId ? MilestoneConsts.MaxEntityIdLength : MilestoneConsts.MaxBusinessKeyLength)"
+                               autocomplete="off" aria-describedby="milestones-query-value-error" required />
+                        <span asp-validation-for="QueryValue" class="text-danger" id="milestones-query-value-error"></span>
+                    </div>
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <div class="d-flex flex-wrap gap-2">
+                            <abp-button button-type="Primary" type="submit" text="@L["MilestonesPage:Search"].Value" />
+                            <a asp-page="/Milestones/Index" asp-fragment="EntityType" class="btn btn-outline-secondary">@L["MilestonesPage:Reset"]</a>
+                        </div>
+                    </div>
+                </div>
+            </form>
+        }
+    </abp-card-body>
+</abp-card>
+
+@if (hasEntityTypes)
+{
+    <abp-card>
+        <abp-card-header class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <h2 class="h5 mb-0" id="milestones-timeline-title">@L["MilestonesPage:Timeline"]</h2>
+            @if (Model.HasSearched)
+            {
+                <span class="small text-body-secondary">@L["MilestonesPage:ResultCount", Model.Timeline.Count]</span>
+            }
+        </abp-card-header>
+        <abp-card-body>
+            @if (Model.HasSearched)
+            {
+                <div class="d-flex flex-wrap gap-2 column-gap-3 small text-body-secondary mb-3">
+                    <span>@L["MilestonesPage:EntityType"] <strong class="text-break">@Model.EntityType</strong></span>
+                    <span>@queryValueLabel <strong class="text-break">@Model.QueryValue</strong></span>
+                    @if (counterpartValues.Length == 1 && !string.IsNullOrEmpty(counterpartValues[0]))
+                    {
+                        <span>@counterpartLabel <strong class="text-break">@counterpartValues[0]</strong></span>
+                    }
+                </div>
+            }
+            @if (Model.Timeline.Count > 0)
+            {
+                <div class="table-responsive" role="region" aria-labelledby="milestones-timeline-title" tabindex="0">
+                    <abp-table striped-rows="true" class="align-middle mb-0" aria-label="@L["MilestonesPage:TimelineTable"].Value">
+                        <thead>
+                            <tr>
+                                <th scope="Column" aria-sort="ascending" class="text-nowrap">@L["MilestonesPage:OccurredAt"]</th>
+                                <th scope="Column">@L["MilestonesPage:Name"]</th>
+                                <th scope="Column" class="text-nowrap">@L["MilestonesPage:Outcome"]</th>
+                                <th scope="Column">@L["MilestonesPage:Summary"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in Model.Timeline)
+                            {
+                                var counterpartValue = queryByEntityId ? item.BusinessKey : item.EntityId;
+                                <tr>
+                                    <td class="text-nowrap">
+                                        <time datetime="@item.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@item.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)</time>
+                                    </td>
+                                    <td class="text-break">
+                                        <span class="fw-semibold">@item.DisplayName</span>
+                                        @if (counterpartValues.Length > 1 && !string.IsNullOrEmpty(counterpartValue))
+                                        {
+                                            <small class="d-block text-body-secondary">@counterpartLabel @counterpartValue</small>
+                                        }
+                                    </td>
+                                    <td class="text-nowrap">
+                                        @switch (item.Outcome)
+                                        {
+                                            case MilestoneOutcome.Success:
+                                                <span abp-badge-pill="Success">@L["MilestonesPage:Success"]</span>
+                                                break;
+                                            case MilestoneOutcome.Failure:
+                                                <span abp-badge-pill="Danger">@L["MilestonesPage:Failure"]</span>
+                                                break;
+                                            case MilestoneOutcome.Information:
+                                                <span abp-badge-pill="Secondary">@L["MilestonesPage:Information"]</span>
+                                                break;
+                                            default:
+                                                <span abp-badge-pill="Secondary">@L["MilestonesPage:UnknownOutcome"]</span>
+                                                break;
+                                        }
+                                    </td>
+                                    <td class="text-break">@(item.Summary ?? "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </abp-table>
+                </div>
+            }
+            else
+            {
+                <div class="text-center py-4" role="status">
+                    @if (Model.Search && !Model.HasSearched)
+                    {
+                        <p class="text-body-secondary mb-0">@L["MilestonesPage:InvalidSearch"]</p>
+                    }
+                    else
+                    {
+                        <h3 class="h6">@L[Model.HasSearched ? "MilestonesPage:NoResultsTitle" : "MilestonesPage:InitialStateTitle"]</h3>
+                        <p class="text-body-secondary mb-0">@L[Model.HasSearched ? "MilestonesPage:NoResults" : "MilestonesPage:InitialState"]</p>
+                    }
+                </div>
+            }
+        </abp-card-body>
+    </abp-card>
+}
