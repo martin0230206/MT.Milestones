@@ -50,4 +50,13 @@ public sealed class MilestoneTestOrder : Entity<Guid>
 
     /// <summary>取得傳給里程碑服務的業務單號。</summary>
     public string Number { get; private set; } = null!;
+
+    /// <summary>取得測試採購單是否已儲存為拒絕狀態。</summary>
+    public bool IsRejected { get; private set; }
+
+    /// <summary>將測試採購單更新為已拒絕，供呼叫端工作單元提交。</summary>
+    public void MarkRejected()
+    {
+        IsRejected = true;
+    }
 }

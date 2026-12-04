@@ -37,6 +37,14 @@
     "MilestonesPage:InvalidEntityType": "Select an available entity type.",
     "MilestonesPage:InvalidQueryMode": "Select business number or entity ID.",
     "MilestonesPage:RequiredQueryValue": "Enter the business number or entity ID.",
-    "MilestonesPage:QueryValueTooLong": "The search value cannot exceed {0} characters."
+    "MilestonesPage:QueryValueTooLong": "The search value cannot exceed {0} characters.",
+    "MilestonesPage:Rejected": "Business rejection",
+    "MilestonesPage:ReasonCode": "Error code",
+    "MilestonesPage:TechnicalDetails": "Technical information",
+    "MilestonesPage:HttpStatusCode": "HTTP status code",
+    "MilestonesPage:ResponseId": "Response ID",
+    "MilestonesPage:OperationId": "Operation ID",
+    "MilestonesPage:AttemptId": "Attempt ID",
+    "MilestonesPage:SourceOccurredAt": "Source occurrence time"
   }
 }

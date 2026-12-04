@@ -57,10 +57,27 @@ internal sealed class MilestoneRecorder(
         }
 
         var milestone = BuildMilestone(entity, name, outcome, data, summary, actor);
+        await AppendInCurrentTransactionAsync(milestone, cancellationToken);
+    }
 
-        using var unitOfWork = unitOfWorkManager.Begin(isTransactional: true);
-        await repository.AddAsync(milestone, cancellationToken);
-        await unitOfWork.CompleteAsync(cancellationToken);
+    /// <inheritdoc />
+    public async Task RecordRejectionAsync<TEntity>(
+        TEntity entity,
+        string name,
+        string reasonCode,
+        string summary,
+        MilestoneRejectionDetails? details = null,
+        CancellationToken cancellationToken = default)
+        where TEntity : class, IEntity
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        MilestoneInput.Required(reasonCode, MilestoneConsts.MaxReasonCodeLength, nameof(reasonCode));
+        MilestoneInput.Required(summary, MilestoneConsts.MaxSummaryLength, nameof(summary));
+        ValidateRejectionDetails(details);
+
+        var rejection = new MilestoneRejectionData(MilestoneRejectionData.CurrentVersion, reasonCode, details);
+        var milestone = BuildMilestone(entity, name, MilestoneOutcome.Rejected, rejection, summary, actor: null);
+        await AppendInCurrentTransactionAsync(milestone, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -91,6 +108,50 @@ internal sealed class MilestoneRecorder(
             cancellationToken.ThrowIfCancellationRequested();
             logger.LogError(storageException, "寫入實體類型 {EntityType} 的失敗里程碑 {MilestoneName} 時發生錯誤。",
                 milestone.EntityType, milestone.Name);
+        }
+    }
+
+    /// <summary>加入目前的工作單元，若沒有則開啟交易並提交紀錄。</summary>
+    /// <param name="milestone">要追加的已驗證里程碑。</param>
+    /// <param name="cancellationToken">呼叫端的取消權杖。</param>
+    /// <returns>完成登錄的工作。如果自建交易，會在完成前提交。</returns>
+    /// <exception cref="OperationCanceledException">呼叫端取消作業。</exception>
+    private async Task AppendInCurrentTransactionAsync(Milestone milestone, CancellationToken cancellationToken)
+    {
+        using var unitOfWork = unitOfWorkManager.Begin(isTransactional: true);
+        await repository.AddAsync(milestone, cancellationToken);
+        await unitOfWork.CompleteAsync(cancellationToken);
+    }
+
+    /// <summary>驗證選填拒絕明細的狀態碼及來源識別碼。</summary>
+    /// <param name="details">呼叫端指定的選填明細。</param>
+    /// <exception cref="AbpValidationException">HTTP 狀態碼超出範圍，或識別碼是空白或過長。</exception>
+    private static void ValidateRejectionDetails(MilestoneRejectionDetails? details)
+    {
+        if (details is null)
+        {
+            return;
+        }
+
+        if (details.HttpStatusCode is < 100 or > 599)
+        {
+            throw MilestoneInput.Invalid("HTTP 狀態碼須介於 100 至 599。", nameof(details.HttpStatusCode));
+        }
+
+        ValidateRejectionIdentifier(details.ResponseId, nameof(details.ResponseId));
+        ValidateRejectionIdentifier(details.OperationId, nameof(details.OperationId));
+        ValidateRejectionIdentifier(details.AttemptId, nameof(details.AttemptId));
+    }
+
+    /// <summary>來源識別碼可省略，提供時須有內容並符合長度限制。</summary>
+    /// <param name="identifier">選填識別碼的值。</param>
+    /// <param name="memberName">驗證結果中使用的欄位名稱。</param>
+    /// <exception cref="AbpValidationException">提供的識別碼為空白或過長。</exception>
+    private static void ValidateRejectionIdentifier(string? identifier, string memberName)
+    {
+        if (identifier is not null)
+        {
+            MilestoneInput.Required(identifier, MilestoneConsts.MaxRejectionIdentifierLength, memberName);
         }
     }
 

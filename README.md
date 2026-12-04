@@ -48,10 +48,42 @@ public sealed class PurchaseOrderMilestones : MilestoneDefinitionProvider
 
 尚未定義的名稱或無效輸入會回報驗證錯誤。選填的附加資料會序列化為 JSON，每筆上限為 4,096 個 UTF-8 位元組。
 
+### 記錄廠商回覆的業務拒絕
+
+收到可判定為拒絕的回覆時，可直接傳入已定義的里程碑名稱、穩定原因碼和可顯示的摘要。
+
+```csharp
+await recorder.RecordRejectionAsync(
+    order,
+    "VendorRejected",
+    reasonCode: response.ErrorCode,
+    summary: response.DisplayMessage);
+```
+
+需要保留 HTTP 狀態或回應識別碼時，再傳入選填的 `MilestoneRejectionDetails`。
+
+```csharp
+await recorder.RecordRejectionAsync(
+    order,
+    "VendorRejected",
+    reasonCode: response.ErrorCode,
+    summary: response.DisplayMessage,
+    details: new MilestoneRejectionDetails
+    {
+        HttpStatusCode = 200,
+        ResponseId = response.Id,
+        AttemptId = sendAttemptId
+    });
+```
+
+選填欄位另支援 `OperationId` 與含時區偏移的 `SourceOccurredAt`。後台會先顯示「業務拒絕」、摘要與原因碼，有提供技術欄位時可另行展開。若廠商以 HTTP 200 回覆業務拒絕，里程碑仍會顯示「業務拒絕」。
+
+業務拒絕紀錄會加入目前工作單元。若使用端在同一個交易式工作單元更新單據的拒絕狀態，資料會一同提交或回滾。沒有目前工作單元時，套件會另開交易並提交紀錄。原因碼及技術資訊沿用既有 JSON 欄位儲存，導入此功能可使用現有資料表。使用端若有自己的 `IMilestoneRecorder` 實作，需實作新增的方法。
+
 ## ABP 後台
 
 在同站 MVC／Razor Pages 主機參考 `MT.Milestones.Web` 與 `MT.Milestones.Application`，並在主機模組加入 `[DependsOn(typeof(MilestonesWebModule), typeof(MilestonesApplicationModule))]`。主機沿用現有的 ABP 主題與角色權限管理。
 
 在角色權限中授予「業務里程碑」群組下的「查閱里程碑」(`Milestones.View`)。有權限的使用者可從「管理 → 業務里程碑」查閱目前租戶的所有單據歷程。實體類型搭配完整單號或實體 ID 查詢，結果依發生時間由早到晚排列。
 
-開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此版本為 `0.1.0-preview.2`。
+開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此版本為 `0.1.0-preview.3`。

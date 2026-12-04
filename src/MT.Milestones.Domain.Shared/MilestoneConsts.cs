@@ -24,6 +24,12 @@ public static class MilestoneConsts
     /// <summary>可顯示摘要的最大長度。</summary>
     public const int MaxSummaryLength = 512;
 
+    /// <summary>拒絕原因代碼的最大長度。</summary>
+    public const int MaxReasonCodeLength = 64;
+
+    /// <summary>拒絕明細各個識別碼的最大長度。</summary>
+    public const int MaxRejectionIdentifierLength = 128;
+
     /// <summary>附加資料序列化成 JSON 後可使用的最大 UTF-8 位元組數。</summary>
     public const int MaxDataUtf8Bytes = 4096;
 }

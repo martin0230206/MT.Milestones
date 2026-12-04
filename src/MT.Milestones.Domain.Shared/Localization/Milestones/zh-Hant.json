@@ -37,6 +37,14 @@
     "MilestonesPage:InvalidEntityType": "請選擇可查詢的實體類型。",
     "MilestonesPage:InvalidQueryMode": "請選擇單號或實體 ID 作為查詢方式。",
     "MilestonesPage:RequiredQueryValue": "請輸入單號或實體 ID。",
-    "MilestonesPage:QueryValueTooLong": "查詢值不能超過 {0} 個字元。"
+    "MilestonesPage:QueryValueTooLong": "查詢值不能超過 {0} 個字元。",
+    "MilestonesPage:Rejected": "業務拒絕",
+    "MilestonesPage:ReasonCode": "錯誤碼",
+    "MilestonesPage:TechnicalDetails": "技術資訊",
+    "MilestonesPage:HttpStatusCode": "HTTP 狀態碼",
+    "MilestonesPage:ResponseId": "回應識別碼",
+    "MilestonesPage:OperationId": "作業識別碼",
+    "MilestonesPage:AttemptId": "嘗試識別碼",
+    "MilestonesPage:SourceOccurredAt": "來源發生時間"
   }
 }

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Text.Json;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.MultiTenancy;
 
@@ -42,6 +43,29 @@ public class Milestone : Entity<Guid>, IMultiTenant
 
     /// <summary>取得受大小限制的附加 JSON 資料。</summary>
     public string? Data { get; private set; }
+
+    /// <summary>讀取已保存的結構化業務拒絕資訊。</summary>
+    /// <returns>原因代碼與選填拒絕明細。若無可讀取的拒絕資訊，兩者皆為空。</returns>
+    public (string? ReasonCode, MilestoneRejectionDetails? Details) GetRejection()
+    {
+        if (Outcome != MilestoneOutcome.Rejected || string.IsNullOrEmpty(Data))
+        {
+            return default;
+        }
+
+        try
+        {
+            var rejection = JsonSerializer.Deserialize<MilestoneRejectionData>(Data);
+            return rejection is { Version: MilestoneRejectionData.CurrentVersion } &&
+                   !string.IsNullOrWhiteSpace(rejection.ReasonCode)
+                ? (rejection.ReasonCode, rejection.Details)
+                : default;
+        }
+        catch (JsonException)
+        {
+            return default;
+        }
+    }
 
     /// <summary>供資料存取層還原已儲存的紀錄。</summary>
     protected Milestone()

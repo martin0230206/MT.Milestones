@@ -161,6 +161,9 @@
                                             case MilestoneOutcome.Failure:
                                                 <span abp-badge-pill="Danger">@L["MilestonesPage:Failure"]</span>
                                                 break;
+                                            case MilestoneOutcome.Rejected:
+                                                <span abp-badge-pill="Warning" class="text-dark">@L["MilestonesPage:Rejected"]</span>
+                                                break;
                                             case MilestoneOutcome.Information:
                                                 <span abp-badge-pill="Secondary">@L["MilestonesPage:Information"]</span>
                                                 break;
@@ -169,7 +172,16 @@
                                                 break;
                                         }
                                     </td>
-                                    <td class="text-break">@(item.Summary ?? "—")</td>
+                                    <td class="text-break">
+                                        @if (item.Outcome == MilestoneOutcome.Rejected)
+                                        {
+                                            <partial name="/Pages/Milestones/_RejectionDetails.cshtml" model="item" />
+                                        }
+                                        else
+                                        {
+                                            @(item.Summary ?? "—")
+                                        }
+                                    </td>
                                 </tr>
                             }
                         </tbody>

@@ -41,19 +41,25 @@ public class MilestoneQueryAppService(
             ? await reader.GetTimelineByBusinessKeyAsync(input.EntityType, input.Value, cancellationToken)
             : await reader.GetTimelineAsync(input.EntityType, input.Value, cancellationToken);
 
-        return milestones.Select(item => new MilestoneTimelineItemDto
+        return milestones.Select(item =>
         {
-            Id = item.Id,
-            EntityType = item.EntityType,
-            EntityId = item.EntityId,
-            BusinessKey = item.BusinessKey,
-            Name = item.Name,
-            DisplayName = definitions.GetDisplayName(item.EntityType, item.Name),
-            Outcome = item.Outcome,
-            OccurredAt = item.OccurredAt,
-            Summary = item.Summary,
-            Actor = item.Actor,
-            CorrelationId = item.CorrelationId
+            var (reasonCode, rejectionDetails) = item.GetRejection();
+            return new MilestoneTimelineItemDto
+            {
+                Id = item.Id,
+                EntityType = item.EntityType,
+                EntityId = item.EntityId,
+                BusinessKey = item.BusinessKey,
+                Name = item.Name,
+                DisplayName = definitions.GetDisplayName(item.EntityType, item.Name),
+                Outcome = item.Outcome,
+                OccurredAt = item.OccurredAt,
+                Summary = item.Summary,
+                ReasonCode = reasonCode,
+                RejectionDetails = rejectionDetails,
+                Actor = item.Actor,
+                CorrelationId = item.CorrelationId
+            };
         }).ToList();
     }
 }

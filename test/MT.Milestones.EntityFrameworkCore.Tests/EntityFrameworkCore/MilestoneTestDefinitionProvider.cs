@@ -14,6 +14,9 @@ public sealed class MilestoneTestDefinitionProvider : MilestoneDefinitionProvide
     /// <summary>採購單送出失敗的里程碑名稱。</summary>
     public const string Failed = "Failed";
 
+    /// <summary>來源明確拒絕採購單的里程碑名稱。</summary>
+    public const string Rejected = "Rejected";
+
     /// <summary>採購單重試成功的里程碑名稱。</summary>
     public const string Retried = "Retried";
 
@@ -24,6 +27,7 @@ public sealed class MilestoneTestDefinitionProvider : MilestoneDefinitionProvide
         var order = context.AddGroup(EntityType);
         order.Add(Imported, new FixedLocalizableString("已匯入"));
         order.Add(Failed);
+        order.Add(Rejected);
         order.Add(Retried);
     }
 }

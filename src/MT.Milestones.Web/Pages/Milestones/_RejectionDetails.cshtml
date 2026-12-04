@@ -1,0 +1,64 @@
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.Localization
+@using MT.Milestones
+@using MT.Milestones.Localization
+@model MilestoneTimelineItemDto
+@inject IHtmlLocalizer<MilestonesResource> L
+
+@if (!string.IsNullOrWhiteSpace(Model.Summary))
+{
+    <p class="fw-semibold mb-1">@Model.Summary</p>
+}
+@if (!string.IsNullOrWhiteSpace(Model.ReasonCode))
+{
+    <p class="mb-0">
+        <span class="text-body-secondary">@L["MilestonesPage:ReasonCode"]</span>
+        <code class="text-break">@Model.ReasonCode</code>
+    </p>
+}
+else if (string.IsNullOrWhiteSpace(Model.Summary))
+{
+    <span>—</span>
+}
+
+@{
+    var details = Model.RejectionDetails;
+}
+@if (details is not null &&
+    (details.HttpStatusCode.HasValue ||
+     !string.IsNullOrWhiteSpace(details.ResponseId) ||
+     !string.IsNullOrWhiteSpace(details.OperationId) ||
+     !string.IsNullOrWhiteSpace(details.AttemptId) ||
+     details.SourceOccurredAt.HasValue))
+{
+    <details class="mt-2">
+        <summary>@L["MilestonesPage:TechnicalDetails"]</summary>
+        <dl class="mt-2 mb-0 small">
+            @if (details.HttpStatusCode is { } httpStatusCode)
+            {
+                <dt>@L["MilestonesPage:HttpStatusCode"]</dt>
+                <dd>@httpStatusCode</dd>
+            }
+            @if (!string.IsNullOrWhiteSpace(details.ResponseId))
+            {
+                <dt>@L["MilestonesPage:ResponseId"]</dt>
+                <dd><code class="text-break">@details.ResponseId</code></dd>
+            }
+            @if (!string.IsNullOrWhiteSpace(details.OperationId))
+            {
+                <dt>@L["MilestonesPage:OperationId"]</dt>
+                <dd><code class="text-break">@details.OperationId</code></dd>
+            }
+            @if (!string.IsNullOrWhiteSpace(details.AttemptId))
+            {
+                <dt>@L["MilestonesPage:AttemptId"]</dt>
+                <dd><code class="text-break">@details.AttemptId</code></dd>
+            }
+            @if (details.SourceOccurredAt is { } sourceOccurredAt)
+            {
+                <dt>@L["MilestonesPage:SourceOccurredAt"]</dt>
+                <dd><time datetime="@sourceOccurredAt.ToString("O", CultureInfo.InvariantCulture)">@sourceOccurredAt.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)</time></dd>
+            }
+        </dl>
+    </details>
+}

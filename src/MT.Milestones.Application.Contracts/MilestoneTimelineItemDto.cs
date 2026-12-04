@@ -32,6 +32,12 @@ public sealed class MilestoneTimelineItemDto
     /// <summary>取得或設定選填且可呈現於畫面的摘要。</summary>
     public string? Summary { get; set; }
 
+    /// <summary>取得或設定業務拒絕紀錄的原因代碼。</summary>
+    public string? ReasonCode { get; set; }
+
+    /// <summary>取得或設定業務拒絕紀錄的選填明細。</summary>
+    public MilestoneRejectionDetails? RejectionDetails { get; set; }
+
     /// <summary>取得或設定選填的操作者名稱。</summary>
     public string? Actor { get; set; }
 

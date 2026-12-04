@@ -136,7 +136,12 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
         var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-104");
         var names = GetRequiredService<IMilestoneDefinitionManager>().GetNames(MilestoneTestDefinitionProvider.EntityType);
         Assert.Equal(
-            [MilestoneTestDefinitionProvider.Failed, MilestoneTestDefinitionProvider.Imported, MilestoneTestDefinitionProvider.Retried],
+            [
+                MilestoneTestDefinitionProvider.Failed,
+                MilestoneTestDefinitionProvider.Imported,
+                MilestoneTestDefinitionProvider.Rejected,
+                MilestoneTestDefinitionProvider.Retried
+            ],
             names);
 
         await Assert.ThrowsAsync<AbpValidationException>(() => Recorder.RecordAsync(order, "Undeclared"));
@@ -236,6 +241,146 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
             await Assert.ThrowsAsync<AbpValidationException>(() =>
                 query.GetTimelineAsync(new MilestoneTimelineInput { EntityType = string.Empty, Value = order.Number }));
         }
+    }
+
+    /// <summary>拒絕無須例外即可保存，唯讀後台只會讀取拒絕的結構化明細。</summary>
+    [Fact]
+    public async Task RecordsRejectionWithOptionalDetailsWithoutExposingPreviousData()
+    {
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-107");
+        var sourceTime = new DateTimeOffset(2026, 12, 4, 10, 30, 0, TimeSpan.FromHours(8));
+        var legacyData = new
+        {
+            Version = 1,
+            ReasonCode = "PREVIOUS_DATA",
+            Details = new { ResponseId = "previous-response" }
+        };
+
+        await Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Imported, data: legacyData);
+        await Recorder.RecordAsync(
+            order, MilestoneTestDefinitionProvider.Retried, data: legacyData, outcome: MilestoneOutcome.Information);
+        await Recorder.RecordFailureAsync(
+            order, MilestoneTestDefinitionProvider.Failed, new TimeoutException(), data: legacyData);
+        await Recorder.RecordRejectionAsync(order, MilestoneTestDefinitionProvider.Rejected,
+            "PRICE_MISMATCH", "供應商拒絕目前價格。",
+            new MilestoneRejectionDetails
+            {
+                HttpStatusCode = 422,
+                ResponseId = "response-01",
+                OperationId = "operation-02",
+                AttemptId = "attempt-03",
+                SourceOccurredAt = sourceTime
+            });
+        await Recorder.RecordRejectionAsync(
+            order, MilestoneTestDefinitionProvider.Rejected, "NOT_ACCEPTED", "來源拒絕這張單。");
+
+        var query = GetRequiredService<IMilestoneQueryAppService>();
+        var principal = GetRequiredService<ICurrentPrincipalAccessor>();
+        using var authorized = principal.Change(CreatePrincipal(MilestoneTestPermissionStore.GrantedRole));
+        var rows = await query.GetTimelineAsync(new MilestoneTimelineInput
+        {
+            EntityType = MilestoneTestDefinitionProvider.EntityType,
+            Value = order.Number,
+            UseBusinessKey = true
+        });
+
+        Assert.Equal(5, rows.Count);
+        var rejection = Assert.Single(rows, row => row.ReasonCode == "PRICE_MISMATCH");
+        Assert.Equal(MilestoneOutcome.Rejected, rejection.Outcome);
+        Assert.Equal("供應商拒絕目前價格。", rejection.Summary);
+        var details = Assert.IsType<MilestoneRejectionDetails>(rejection.RejectionDetails);
+        Assert.Equal(422, details.HttpStatusCode);
+        Assert.Equal("response-01", details.ResponseId);
+        Assert.Equal("operation-02", details.OperationId);
+        Assert.Equal("attempt-03", details.AttemptId);
+        var actualTime = Assert.IsType<DateTimeOffset>(details.SourceOccurredAt);
+        Assert.Equal(sourceTime, actualTime);
+        Assert.Equal(sourceTime.Offset, actualTime.Offset);
+
+        var withoutDetails = Assert.Single(rows, row => row.ReasonCode == "NOT_ACCEPTED");
+        Assert.Equal(MilestoneOutcome.Rejected, withoutDetails.Outcome);
+        Assert.Null(withoutDetails.RejectionDetails);
+
+        Assert.All(rows.Where(row => row.Outcome != MilestoneOutcome.Rejected), row =>
+        {
+            Assert.Null(row.ReasonCode);
+            Assert.Null(row.RejectionDetails);
+        });
+    }
+
+    /// <summary>拒絕紀錄與採購單的拒絕狀態更新在同一筆交易中寫入及回滾。</summary>
+    [Fact]
+    public async Task RollsBackRejectionTogetherWithChangedBusinessState()
+    {
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-108");
+        using (var setup = UnitOfWork.Begin(requiresNew: true, isTransactional: true))
+        {
+            (await GetDbContextAsync()).Orders.Add(order);
+            await setup.CompleteAsync();
+        }
+
+        using (var transaction = UnitOfWork.Begin(requiresNew: true, isTransactional: true))
+        {
+            var database = await GetDbContextAsync();
+            var persistedOrder = await database.Orders.SingleAsync(item => item.Id == order.Id);
+            persistedOrder.MarkRejected();
+            await Recorder.RecordRejectionAsync(persistedOrder, MilestoneTestDefinitionProvider.Rejected,
+                "POLICY_REJECTED", "來源規則拒絕採購單。");
+            await transaction.SaveChangesAsync();
+
+            Assert.NotNull(database.Database.CurrentTransaction);
+            Assert.True(await database.Orders.AsNoTracking().AnyAsync(item => item.Id == order.Id && item.IsRejected));
+            Assert.Equal(MilestoneOutcome.Rejected, (await database.Milestones.AsNoTracking().SingleAsync()).Outcome);
+            await transaction.RollbackAsync();
+        }
+
+        Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
+        using var lookup = UnitOfWork.Begin(requiresNew: true);
+        var restoredOrder = await (await GetDbContextAsync()).Orders.SingleAsync(item => item.Id == order.Id);
+        Assert.False(restoredOrder.IsRejected);
+        await lookup.CompleteAsync();
+    }
+
+    /// <summary>拒絕原因、摘要、HTTP 狀態及可選識別碼都須在儲存前通過驗證。</summary>
+    [Fact]
+    public async Task RejectsInvalidRejectionParametersBeforeWriting()
+    {
+        const string validCode = "POLICY_REJECTED";
+        const string validSummary = "來源規則拒絕採購單。";
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-109");
+
+        var invalid = new (string ReasonCode, string Summary, MilestoneRejectionDetails? Details, string Member)[]
+        {
+            (" ", validSummary, null, "reasonCode"),
+            (new string('R', MilestoneConsts.MaxReasonCodeLength + 1), validSummary, null, "reasonCode"),
+            (validCode, string.Empty, null, "summary"),
+            (validCode, new string('甲', MilestoneConsts.MaxSummaryLength + 1), null, "summary"),
+            (validCode, validSummary, new MilestoneRejectionDetails { HttpStatusCode = 99 }, "HttpStatusCode"),
+            (validCode, validSummary, new MilestoneRejectionDetails { HttpStatusCode = 600 }, "HttpStatusCode"),
+            (validCode, validSummary, new MilestoneRejectionDetails { ResponseId = " " }, "ResponseId"),
+            (validCode, validSummary, new MilestoneRejectionDetails
+            {
+                OperationId = new string('O', MilestoneConsts.MaxRejectionIdentifierLength + 1)
+            }, "OperationId"),
+            (validCode, validSummary, new MilestoneRejectionDetails
+            {
+                AttemptId = new string('A', MilestoneConsts.MaxRejectionIdentifierLength + 1)
+            }, "AttemptId")
+        };
+
+        foreach (var item in invalid)
+        {
+            var error = await Assert.ThrowsAsync<AbpValidationException>(() =>
+                Recorder.RecordRejectionAsync(
+                    order, MilestoneTestDefinitionProvider.Rejected, item.ReasonCode, item.Summary, item.Details));
+            Assert.Contains(item.Member, error.ValidationErrors.SelectMany(result => result.MemberNames));
+        }
+
+        await Assert.ThrowsAsync<AbpValidationException>(() =>
+            Recorder.RecordRejectionAsync(order, "Undeclared", validCode, validSummary));
+        await Assert.ThrowsAsync<AbpValidationException>(() =>
+            Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Rejected, outcome: MilestoneOutcome.Rejected));
+        Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
     }
 
     /// <summary>在測試中模擬目前已停用的歷史類型及里程碑名稱。</summary>
