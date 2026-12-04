@@ -4,7 +4,7 @@
         <TargetFramework>net9.0</TargetFramework>
         <AbpVersion>9.2.4</AbpVersion>
         <AspNetCorePackageVersion>9.0.4</AspNetCorePackageVersion>
-        <Version>0.1.0-preview.4</Version>
+        <Version>0.1.0-preview.5</Version>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <NoWarn>$(NoWarn);CS1591</NoWarn>
         <NuGetAudit>false</NuGetAudit>

@@ -16,7 +16,7 @@ using Volo.Abp.Validation;
 
 namespace MT.Milestones;
 
-/// <summary>驗證記錄請求並依操作結果選擇合適的 ABP 交易範圍。</summary>
+/// <summary>準備里程碑紀錄，並將記錄錯誤隔離於業務流程之外。</summary>
 /// <param name="repository">用於追加新紀錄的儲存服務。</param>
 /// <param name="definitions">用於驗證是否可寫入指定名稱的定義查詢。</param>
 /// <param name="options">業務實體與里程碑選項。</param>
@@ -26,7 +26,7 @@ namespace MT.Milestones;
 /// <param name="currentUser">提供目前使用者的身分資訊。</param>
 /// <param name="currentTenant">提供目前租戶的識別碼。</param>
 /// <param name="correlationIdProvider">提供目前作業的關聯識別碼。</param>
-/// <param name="logger">記錄失敗里程碑持久化問題的技術日誌。</param>
+/// <param name="logger">記錄里程碑準備、排程或寫入問題的技術日誌。</param>
 internal sealed class MilestoneRecorder(
     IMilestoneRepository repository,
     IMilestoneDefinitionManager definitions,
@@ -40,7 +40,7 @@ internal sealed class MilestoneRecorder(
     ILogger<MilestoneRecorder> logger) : IMilestoneRecorder
 {
     /// <inheritdoc />
-    public async Task RecordAsync<TEntity>(
+    public Task RecordAsync<TEntity>(
         TEntity entity,
         string name,
         object? data = null,
@@ -50,18 +50,19 @@ internal sealed class MilestoneRecorder(
         CancellationToken cancellationToken = default)
         where TEntity : class, IEntity
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (outcome is not (MilestoneOutcome.Success or MilestoneOutcome.Information))
+        return TryRecordAsync(name, outcome, () =>
         {
-            throw MilestoneInput.Invalid("此操作只能保存成功或資訊結果。", nameof(outcome));
-        }
+            if (outcome is not (MilestoneOutcome.Success or MilestoneOutcome.Information))
+            {
+                throw MilestoneInput.Invalid("此操作只能保存成功或資訊結果。", nameof(outcome));
+            }
 
-        var milestone = BuildMilestone(entity, name, outcome, data, summary, actor);
-        await AppendInCurrentTransactionAsync(milestone, cancellationToken);
+            return BuildMilestone(entity, name, outcome, data, summary, actor);
+        }, cancellationToken);
     }
 
     /// <inheritdoc />
-    public async Task RecordRejectionAsync<TEntity>(
+    public Task RecordRejectionAsync<TEntity>(
         TEntity entity,
         string name,
         string reasonCode,
@@ -70,18 +71,19 @@ internal sealed class MilestoneRecorder(
         CancellationToken cancellationToken = default)
         where TEntity : class, IEntity
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        MilestoneInput.Required(reasonCode, MilestoneConsts.MaxReasonCodeLength, nameof(reasonCode));
-        MilestoneInput.Required(summary, MilestoneConsts.MaxSummaryLength, nameof(summary));
-        ValidateRejectionDetails(details);
+        return TryRecordAsync(name, MilestoneOutcome.Rejected, () =>
+        {
+            MilestoneInput.Required(reasonCode, MilestoneConsts.MaxReasonCodeLength, nameof(reasonCode));
+            MilestoneInput.Required(summary, MilestoneConsts.MaxSummaryLength, nameof(summary));
+            ValidateRejectionDetails(details);
 
-        var rejection = new MilestoneRejectionData(MilestoneRejectionData.CurrentVersion, reasonCode, details);
-        var milestone = BuildMilestone(entity, name, MilestoneOutcome.Rejected, rejection, summary, actor: null);
-        await AppendInCurrentTransactionAsync(milestone, cancellationToken);
+            var rejection = new MilestoneRejectionData(MilestoneRejectionData.CurrentVersion, reasonCode, details);
+            return BuildMilestone(entity, name, MilestoneOutcome.Rejected, rejection, summary, actor: null);
+        }, cancellationToken);
     }
 
     /// <inheritdoc />
-    public async Task RecordFailureAsync<TEntity>(
+    public Task RecordFailureAsync<TEntity>(
         TEntity entity,
         string name,
         Exception exception,
@@ -91,36 +93,76 @@ internal sealed class MilestoneRecorder(
         CancellationToken cancellationToken = default)
         where TEntity : class, IEntity
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        ArgumentNullException.ThrowIfNull(exception);
+        return TryRecordAsync(name, MilestoneOutcome.Failure, () =>
+        {
+            ArgumentNullException.ThrowIfNull(exception);
+            return BuildMilestone(entity, name, MilestoneOutcome.Failure, data, summary ?? exception.GetType().Name, actor);
+        }, cancellationToken);
+    }
 
-        var milestone = BuildMilestone(
-            entity, name, MilestoneOutcome.Failure, data, summary ?? exception.GetType().Name, actor);
-
+    /// <summary>準備紀錄並決定何時寫入，將準備與登錄回呼時的錯誤寫入技術日誌。</summary>
+    /// <param name="name">供技術日誌識別里程碑的名稱。</param>
+    /// <param name="outcome">用於判斷是否等待業務提交的結果。</param>
+    /// <param name="prepare">驗證並擷取呼叫當時業務資料的函式。</param>
+    /// <param name="cancellationToken">可取消紀錄準備或立即寫入的權杖。</param>
+    /// <returns>完成登錄回呼、嘗試立即寫入或寫入技術日誌的工作。</returns>
+    private async Task TryRecordAsync(
+        string name,
+        MilestoneOutcome outcome,
+        Func<Milestone> prepare,
+        CancellationToken cancellationToken)
+    {
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var milestone = prepare();
+            if (outcome != MilestoneOutcome.Failure && unitOfWorkManager.Current is { } businessUnitOfWork)
+            {
+                businessUnitOfWork.OnCompleted(() => TryPersistAsync(milestone, CancellationToken.None));
+                return;
+            }
+
+            await TryPersistAsync(milestone, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            LogRecordingError(exception, name, outcome);
+        }
+    }
+
+    /// <summary>在紀錄所屬租戶的獨立工作單元寫入，並攔截包含提交與釋放資源在內的錯誤。</summary>
+    /// <param name="milestone">呼叫當時已驗證並建立的紀錄。</param>
+    /// <param name="cancellationToken">可取消此獨立寫入的權杖。</param>
+    /// <returns>完成嘗試寫入或記下技術錯誤的工作。</returns>
+    private async Task TryPersistAsync(Milestone milestone, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var tenantScope = currentTenant.Id == milestone.TenantId ? null : currentTenant.Change(milestone.TenantId);
             using var unitOfWork = unitOfWorkManager.Begin(requiresNew: true, isTransactional: true);
             await repository.AddAsync(milestone, cancellationToken);
             await unitOfWork.CompleteAsync(cancellationToken);
         }
-        catch (Exception storageException) when (storageException is not OperationCanceledException)
+        catch (Exception exception)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            logger.LogError(storageException, "寫入實體類型 {EntityType} 的失敗里程碑 {MilestoneName} 時發生錯誤。",
-                milestone.EntityType, milestone.Name);
+            LogRecordingError(exception, milestone.Name, milestone.Outcome);
         }
     }
 
-    /// <summary>加入目前的工作單元，若沒有則開啟交易並提交紀錄。</summary>
-    /// <param name="milestone">要追加的已驗證里程碑。</param>
-    /// <param name="cancellationToken">呼叫端的取消權杖。</param>
-    /// <returns>完成登錄的工作。如果自建交易，會在完成前提交。</returns>
-    /// <exception cref="OperationCanceledException">呼叫端取消作業。</exception>
-    private async Task AppendInCurrentTransactionAsync(Milestone milestone, CancellationToken cancellationToken)
+    /// <summary>嘗試記下技術錯誤。日誌提供者的故障也會留在里程碑服務內。</summary>
+    /// <param name="exception">里程碑服務處理時發生的例外。</param>
+    /// <param name="name">里程碑名稱。</param>
+    /// <param name="outcome">里程碑結果。</param>
+    private void LogRecordingError(Exception exception, string name, MilestoneOutcome outcome)
     {
-        using var unitOfWork = unitOfWorkManager.Begin(isTransactional: true);
-        await repository.AddAsync(milestone, cancellationToken);
-        await unitOfWork.CompleteAsync(cancellationToken);
+        try
+        {
+            logger.LogError(exception, "記錄里程碑 {MilestoneName}（{MilestoneOutcome}）時發生錯誤。", name, outcome);
+        }
+        catch (Exception)
+        {
+            // 日誌由宿主提供。日誌寫入失敗時仍需讓業務流程繼續。
+        }
     }
 
     /// <summary>驗證選填拒絕明細的狀態碼及來源識別碼。</summary>

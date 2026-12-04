@@ -2,8 +2,11 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using MT.Milestones.Permissions;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
@@ -46,9 +49,9 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
         Assert.Equal("History", customEntity.GetSchema());
     }
 
-    /// <summary>成功紀錄與業務資料都已寫入目前交易，回滾後兩者一併消失。</summary>
+    /// <summary>成功紀錄會等待業務交易提交，回滾後不留下成功紀錄。</summary>
     [Fact]
-    public async Task RollsBackSuccessfulMilestoneWithBusinessOrder()
+    public async Task SkipsSuccessfulMilestoneWhenBusinessOrderRollsBack()
     {
         var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-101");
         using (var transaction = UnitOfWork.Begin(requiresNew: true, isTransactional: true))
@@ -60,7 +63,7 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
 
             Assert.NotNull(database.Database.CurrentTransaction);
             Assert.True(await database.Orders.AnyAsync(row => row.Id == order.Id));
-            Assert.Equal(1, await database.Milestones.CountAsync());
+            Assert.Empty(await database.Milestones.ToListAsync());
             await transaction.RollbackAsync();
         }
 
@@ -101,14 +104,8 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
     [Fact]
     public async Task PreservesOriginalExceptionWhenDatabaseRejectsFailureInsert()
     {
-        using (var setup = UnitOfWork.Begin(requiresNew: true))
-        {
-            await (await GetDbContextAsync()).Database.ExecuteSqlRawAsync("""
-                CREATE TRIGGER RejectMilestone BEFORE INSERT ON Milestones
-                BEGIN SELECT RAISE(ABORT, '測試拒絕寫入'); END;
-                """);
-            await setup.CompleteAsync();
-        }
+        var logs = AddRecordingLogs();
+        await RejectMilestoneInsertsAsync();
 
         var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-103");
         var original = new TimeoutException("廠商逾時。");
@@ -126,13 +123,15 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
         });
 
         Assert.Same(original, thrown);
+        Assert.IsType<DbUpdateException>(Assert.Single(logs.Errors));
         Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
     }
 
-    /// <summary>定義名稱與資料大小都在開始儲存前驗證，失敗紀錄也會傳遞驗證錯誤。</summary>
+    /// <summary>名稱、資料大小與序列化錯誤由套件記入技術日誌。</summary>
     [Fact]
-    public async Task RejectsUndefinedNamesAndOversizeDataBeforePersistence()
+    public async Task LogsInvalidNamesAndUnserializableDataWithoutThrowing()
     {
+        var logs = AddRecordingLogs();
         var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-104");
         var names = GetRequiredService<IMilestoneDefinitionManager>().GetNames(MilestoneTestDefinitionProvider.EntityType);
         Assert.Equal(
@@ -144,12 +143,16 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
             ],
             names);
 
-        await Assert.ThrowsAsync<AbpValidationException>(() => Recorder.RecordAsync(order, "Undeclared"));
-        await Assert.ThrowsAsync<AbpValidationException>(() =>
-            Recorder.RecordFailureAsync(order, "Undeclared", new TimeoutException()));
-        await Assert.ThrowsAsync<AbpValidationException>(() =>
-            Recorder.RecordFailureAsync(order, MilestoneTestDefinitionProvider.Failed,
-                new TimeoutException(), data: new string('甲', MilestoneConsts.MaxDataUtf8Bytes)));
+        await Recorder.RecordAsync(order, "Undeclared");
+        await Recorder.RecordFailureAsync(order, "Undeclared", new TimeoutException());
+        await Recorder.RecordFailureAsync(order, MilestoneTestDefinitionProvider.Failed,
+            new TimeoutException(), data: new string('甲', MilestoneConsts.MaxDataUtf8Bytes));
+        var cycle = new List<object>();
+        cycle.Add(cycle);
+        await Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Imported, data: cycle);
+
+        Assert.Equal(4, logs.Errors.Count);
+        Assert.All(logs.Errors, error => Assert.IsType<AbpValidationException>(error));
         Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
     }
 
@@ -308,9 +311,9 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
         });
     }
 
-    /// <summary>拒絕紀錄與採購單的拒絕狀態更新在同一筆交易中寫入及回滾。</summary>
+    /// <summary>拒絕紀錄會等待採購單的拒絕狀態提交，回滾後不留下拒絕紀錄。</summary>
     [Fact]
-    public async Task RollsBackRejectionTogetherWithChangedBusinessState()
+    public async Task SkipsRejectionMilestoneWhenBusinessStateRollsBack()
     {
         var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-108");
         using (var setup = UnitOfWork.Begin(requiresNew: true, isTransactional: true))
@@ -330,7 +333,7 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
 
             Assert.NotNull(database.Database.CurrentTransaction);
             Assert.True(await database.Orders.AsNoTracking().AnyAsync(item => item.Id == order.Id && item.IsRejected));
-            Assert.Equal(MilestoneOutcome.Rejected, (await database.Milestones.AsNoTracking().SingleAsync()).Outcome);
+            Assert.Empty(await database.Milestones.AsNoTracking().ToListAsync());
             await transaction.RollbackAsync();
         }
 
@@ -341,12 +344,13 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
         await lookup.CompleteAsync();
     }
 
-    /// <summary>拒絕原因、摘要、HTTP 狀態及可選識別碼都須在儲存前通過驗證。</summary>
+    /// <summary>拒絕原因、摘要、HTTP 狀態及可選識別碼的錯誤都由套件記入技術日誌。</summary>
     [Fact]
-    public async Task RejectsInvalidRejectionParametersBeforeWriting()
+    public async Task LogsInvalidRejectionParametersWithoutThrowing()
     {
         const string validCode = "POLICY_REJECTED";
         const string validSummary = "來源規則拒絕採購單。";
+        var logs = AddRecordingLogs();
         var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-109");
 
         var invalid = new (string ReasonCode, string Summary, MilestoneRejectionDetails? Details, string Member)[]
@@ -370,17 +374,180 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
 
         foreach (var item in invalid)
         {
-            var error = await Assert.ThrowsAsync<AbpValidationException>(() =>
-                Recorder.RecordRejectionAsync(
-                    order, MilestoneTestDefinitionProvider.Rejected, item.ReasonCode, item.Summary, item.Details));
+            await Recorder.RecordRejectionAsync(
+                order, MilestoneTestDefinitionProvider.Rejected, item.ReasonCode, item.Summary, item.Details);
+            var error = Assert.IsType<AbpValidationException>(logs.Errors.Last());
             Assert.Contains(item.Member, error.ValidationErrors.SelectMany(result => result.MemberNames));
         }
 
-        await Assert.ThrowsAsync<AbpValidationException>(() =>
-            Recorder.RecordRejectionAsync(order, "Undeclared", validCode, validSummary));
-        await Assert.ThrowsAsync<AbpValidationException>(() =>
-            Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Rejected, outcome: MilestoneOutcome.Rejected));
+        await Recorder.RecordRejectionAsync(order, "Undeclared", validCode, validSummary);
+        await Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Rejected, outcome: MilestoneOutcome.Rejected);
+        Assert.Equal(invalid.Length + 2, logs.Errors.Count);
+        Assert.All(logs.Errors.Skip(invalid.Length), error => Assert.IsType<AbpValidationException>(error));
         Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
+    }
+
+    /// <summary>成功、資訊及拒絕都在業務提交後保存，並使用呼叫當時的租戶。</summary>
+    [Fact]
+    public async Task PersistsDeferredMilestonesAfterCommitInRecordingTenant()
+    {
+        var tenantId = Guid.NewGuid();
+        var tenant = GetRequiredService<ICurrentTenant>();
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-110");
+        using var request = new CancellationTokenSource();
+
+        using (var transaction = UnitOfWork.Begin(requiresNew: true, isTransactional: true))
+        {
+            var database = await GetDbContextAsync();
+            database.Orders.Add(order);
+            using (tenant.Change(tenantId))
+            {
+                await Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Imported,
+                    cancellationToken: request.Token);
+                await Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Retried,
+                    outcome: MilestoneOutcome.Information);
+                await Recorder.RecordRejectionAsync(order, MilestoneTestDefinitionProvider.Rejected,
+                    "POLICY_REJECTED", "來源規則拒絕採購單。");
+                await transaction.SaveChangesAsync();
+                Assert.Empty(await database.Milestones.ToListAsync());
+            }
+
+            request.Cancel();
+            await transaction.CompleteAsync();
+        }
+
+        Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
+        using (tenant.Change(tenantId))
+        {
+            var rows = await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number);
+            Assert.Equal(
+                [MilestoneOutcome.Success, MilestoneOutcome.Information, MilestoneOutcome.Rejected],
+                rows.Select(row => row.Outcome).OrderBy(outcome => outcome));
+            Assert.All(rows, row => Assert.Equal(tenantId, row.TenantId));
+        }
+    }
+
+    /// <summary>資料庫拒絕業務提交後的里程碑寫入時，業務資料仍可提交，並產生技術日誌。</summary>
+    /// <param name="outcome">各種會延後寫入的結果。</param>
+    [Theory]
+    [InlineData(MilestoneOutcome.Success)]
+    [InlineData(MilestoneOutcome.Information)]
+    [InlineData(MilestoneOutcome.Rejected)]
+    public async Task KeepsBusinessCommitWhenDeferredMilestoneInsertFails(MilestoneOutcome outcome)
+    {
+        var logs = AddRecordingLogs();
+        await RejectMilestoneInsertsAsync();
+
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-111");
+        using (var transaction = UnitOfWork.Begin(requiresNew: true, isTransactional: true))
+        {
+            (await GetDbContextAsync()).Orders.Add(order);
+            if (outcome == MilestoneOutcome.Rejected)
+            {
+                await Recorder.RecordRejectionAsync(order, MilestoneTestDefinitionProvider.Rejected,
+                    "POLICY_REJECTED", "來源規則拒絕採購單。");
+            }
+            else
+            {
+                await Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Imported, outcome: outcome);
+            }
+
+            Assert.Empty(logs.Errors);
+            await transaction.CompleteAsync();
+        }
+
+        Assert.IsType<DbUpdateException>(Assert.Single(logs.Errors));
+        Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
+        using var lookup = UnitOfWork.Begin(requiresNew: true);
+        Assert.True(await (await GetDbContextAsync()).Orders.AnyAsync(row => row.Id == order.Id));
+        await lookup.CompleteAsync();
+    }
+
+    /// <summary>業務資料庫寫入無法提交時，業務錯誤照常回給使用端，成功里程碑也隨之取消。</summary>
+    [Fact]
+    public async Task PreservesBusinessCommitErrorAndSkipsDeferredMilestone()
+    {
+        var logs = AddRecordingLogs();
+        using (var setup = UnitOfWork.Begin(requiresNew: true))
+        {
+            await (await GetDbContextAsync()).Database.ExecuteSqlRawAsync("""
+                CREATE TRIGGER RejectOrder BEFORE INSERT ON TestOrders
+                BEGIN SELECT RAISE(ABORT, '測試拒絕新增採購單'); END;
+                """);
+            await setup.CompleteAsync();
+        }
+
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-114");
+        using (var transaction = UnitOfWork.Begin(requiresNew: true, isTransactional: true))
+        {
+            (await GetDbContextAsync()).Orders.Add(order);
+            await Recorder.RecordAsync(order, MilestoneTestDefinitionProvider.Imported);
+            await Assert.ThrowsAsync<DbUpdateException>(() => transaction.CompleteAsync());
+        }
+
+        Assert.Empty(logs.Errors);
+        Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
+    }
+
+    /// <summary>取消寫失敗紀錄時，原始業務例外仍由呼叫端決定如何處理。</summary>
+    [Fact]
+    public async Task PreservesOriginalExceptionWhenFailureRecordingIsCancelled()
+    {
+        var logs = AddRecordingLogs();
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-112");
+        var original = new TimeoutException("廠商逾時。");
+        var thrown = await Assert.ThrowsAsync<TimeoutException>(async () =>
+        {
+            try
+            {
+                throw original;
+            }
+            catch (TimeoutException exception)
+            {
+                await Recorder.RecordFailureAsync(order, MilestoneTestDefinitionProvider.Failed, exception,
+                    cancellationToken: new CancellationToken(canceled: true));
+                throw;
+            }
+        });
+
+        Assert.Same(original, thrown);
+        Assert.IsAssignableFrom<OperationCanceledException>(Assert.Single(logs.Errors));
+        Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
+    }
+
+    /// <summary>日誌提供者也故障時，記錄驗證錯誤仍不會冒泡至使用端。</summary>
+    [Fact]
+    public async Task KeepsCallerRunningWhenErrorLoggingAlsoFails()
+    {
+        var logs = AddRecordingLogs(throwOnError: true);
+        var order = new MilestoneTestOrder(Guid.NewGuid(), "PO-113");
+
+        await Recorder.RecordAsync(order, "Undeclared");
+
+        Assert.IsType<AbpValidationException>(Assert.Single(logs.Errors));
+        Assert.Empty(await Reader.GetTimelineByBusinessKeyAsync(MilestoneTestDefinitionProvider.EntityType, order.Number));
+    }
+
+    /// <summary>模擬資料庫只拒絕新增里程碑。</summary>
+    /// <returns>完成安裝 SQLite 測試觸發器的工作。</returns>
+    private async Task RejectMilestoneInsertsAsync()
+    {
+        using var setup = UnitOfWork.Begin(requiresNew: true);
+        await (await GetDbContextAsync()).Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER RejectMilestone BEFORE INSERT ON Milestones
+            BEGIN SELECT RAISE(ABORT, '測試拒絕寫入'); END;
+            """);
+        await setup.CompleteAsync();
+    }
+
+    /// <summary>將擷取里程碑錯誤的記錄器加入測試宿主。</summary>
+    /// <param name="throwOnError">是否模擬寫入技術日誌時故障。</param>
+    /// <returns>可用來查閱已收到例外的測試記錄器。</returns>
+    private RecordingLogProvider AddRecordingLogs(bool throwOnError = false)
+    {
+        var provider = new RecordingLogProvider(throwOnError);
+        GetRequiredService<ILoggerFactory>().AddProvider(provider);
+        return provider;
     }
 
     /// <summary>在測試中模擬目前已停用的歷史類型及里程碑名稱。</summary>
@@ -418,5 +585,48 @@ public sealed class MilestoneIntegrationTests : MilestonesEntityFrameworkCoreTes
             new(AbpClaimTypes.Role, role)
         };
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "MilestonesTest"));
+    }
+
+    /// <summary>擷取記錄服務收到的錯誤，可模擬日誌提供者故障。</summary>
+    /// <param name="throwOnError">是否在收到錯誤後拋出測試例外。</param>
+    private sealed class RecordingLogProvider(bool throwOnError) : ILoggerProvider, ILogger
+    {
+        /// <summary>取得里程碑記錄服務已送交的技術例外。</summary>
+        public List<Exception> Errors { get; } = [];
+
+        /// <inheritdoc />
+        public ILogger CreateLogger(string categoryName)
+        {
+            return categoryName == "MT.Milestones.MilestoneRecorder" ? this : NullLogger.Instance;
+        }
+
+        /// <inheritdoc />
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        /// <inheritdoc />
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Error;
+
+        /// <inheritdoc />
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel) && exception is not null)
+            {
+                Errors.Add(exception);
+                if (throwOnError)
+                {
+                    throw new InvalidOperationException("測試日誌提供者故障。");
+                }
+            }
+        }
+
+        /// <inheritdoc />
+        public void Dispose()
+        {
+        }
     }
 }

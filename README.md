@@ -12,7 +12,7 @@
 
 1. 在使用端的領域層參考 `MT.Milestones.Domain`，並在 ABP 模組加入 `[DependsOn(typeof(MilestonesDomainModule))]`。
 2. 在資料存取層參考 `MT.Milestones.EntityFrameworkCore`，並在 ABP 模組加入 `[DependsOn(typeof(MilestonesEntityFrameworkCoreModule))]`。
-3. 在存放業務表的 `DbContext` 實作 `IMilestonesDbContext`、宣告 `DbSet<Milestone> Milestones`，並加上 `[ReplaceDbContext(typeof(IMilestonesDbContext))]`。在其 `OnModelCreating` 呼叫 `builder.ConfigureMilestones()`。這樣里程碑就能和業務表使用相同的 `DbContext` 與資料庫交易。
+3. 在存放業務表的 `DbContext` 實作 `IMilestonesDbContext`、宣告 `DbSet<Milestone> Milestones`，並加上 `[ReplaceDbContext(typeof(IMilestonesDbContext))]`。在其 `OnModelCreating` 呼叫 `builder.ConfigureMilestones()`。里程碑與業務表可放在同一個資料庫，記錄時各用自己的工作單元。
 4. 從使用端的 EF Core 專案產生並套用資料庫移轉。
 
 資料庫內容介面和模型擴充在 `MT.Milestones.EntityFrameworkCore` 命名空間，實體在 `MT.Milestones`，而 `ReplaceDbContextAttribute` 在 `Volo.Abp.DependencyInjection`。
@@ -48,11 +48,11 @@ public sealed class PurchaseOrderMilestones : MilestoneDefinitionProvider
 
 使用端可把 `FixedLocalizableString` 換成自己的 ABP 在地化資源。記錄時注入 `IMilestoneRecorder`，從業務交易中呼叫 `await recorder.RecordAsync(order, "Imported", summary: "已匯入採購單");`。可用 `MilestoneEntityId.Format(entity)` 取得與查詢相同的實體識別值。儲存時會帶入目前租戶、操作人及關聯識別碼，發生時間採用宿主的 `IClock`。
 
-`IMilestoneRecorder.RecordAsync` 加入目前的 ABP 工作單元。呼叫端要讓業務變更與成功紀錄一同回滾，應以交易式工作單元包覆兩者。沒有目前工作單元時，記錄服務會自行開啟交易並完成寫入。
+`RecordAsync` 與 `RecordRejectionAsync` 有目前的 ABP 工作單元時，會先擷取要記錄的資料，等業務工作單元成功提交後，再用獨立交易嘗試寫入。業務回滾時，延後的紀錄會一併取消。沒有目前工作單元時，套件會立即用獨立交易嘗試寫入。
 
-在業務例外的 `catch` 呼叫 `RecordFailureAsync`，然後使用 `throw;` 保留原例外。失敗里程碑使用獨立交易，預設以例外類型作為摘要，也能傳入可呈現給使用者的摘要。若獨立寫入失敗，套件會寫入技術日誌並將控制權還給呼叫端。若外層交易的鎖會阻擋寫入，可等外層回滾後再記錄。
+在業務例外的 `catch` 呼叫 `RecordFailureAsync`，然後使用 `throw;` 保留原例外。失敗里程碑會立即用獨立交易嘗試寫入，預設以例外類型作為摘要，也能傳入可呈現給使用者的摘要。若外層交易的鎖會阻擋寫入，可等外層回滾後再記錄。
 
-尚未定義的名稱或無效輸入會回報驗證錯誤。選填的附加資料會序列化為 JSON，每筆上限為 4,096 個 UTF-8 位元組。
+名稱未定義、無效輸入、序列化失敗、記錄取消或寫入失敗時，套件會嘗試寫入技術日誌，呼叫端可繼續執行。傳入的取消權杖用於準備與立即寫入。業務成功提交後，套件會獨立嘗試延後的寫入。呼叫完成表示已嘗試寫入或已安排提交後寫入，業務成功時仍可能因資料庫故障而缺少里程碑。選填的附加資料保存為 JSON，每筆上限為 4,096 個 UTF-8 位元組。
 
 ### 記錄廠商回覆的業務拒絕
 
@@ -84,7 +84,7 @@ await recorder.RecordRejectionAsync(
 
 選填欄位另支援 `OperationId` 與含時區偏移的 `SourceOccurredAt`。後台會先顯示「業務拒絕」、摘要與原因碼，有提供技術欄位時可另行展開。若廠商以 HTTP 200 回覆業務拒絕，里程碑仍會顯示「業務拒絕」。
 
-業務拒絕紀錄會加入目前工作單元。若使用端在同一個交易式工作單元更新單據的拒絕狀態，資料會一同提交或回滾。沒有目前工作單元時，套件會另開交易並提交紀錄。原因碼及技術資訊沿用既有 JSON 欄位儲存，導入此功能可使用現有資料表。使用端若有自己的 `IMilestoneRecorder` 實作，需實作新增的方法。
+業務拒絕沿用上述提交後寫入的規則。原因碼及技術資訊保存於既有 JSON 欄位，可使用現有資料表。使用端若有自己的 `IMilestoneRecorder` 實作，可依上述規則處理記錄和錯誤日誌。
 
 ## ABP 後台
 
@@ -92,4 +92,4 @@ await recorder.RecordRejectionAsync(
 
 在角色權限中授予「業務里程碑」群組下的「查閱里程碑」(`Milestones.View`)。有權限的使用者可從「管理 → 業務里程碑」查閱目前租戶的所有單據歷程。實體類型搭配完整單號或實體 ID 查詢，結果依發生時間由早到晚排列。
 
-開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此相容版為 `0.1.0-preview.4`。
+開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此相容版為 `0.1.0-preview.5`。
