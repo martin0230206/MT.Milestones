@@ -1,0 +1,24 @@
+<Solution>
+    <Configurations>
+        <Platform Name="Any CPU" />
+    </Configurations>
+
+    <Folder Name="/src/">
+        <Project Path="src/MT.Milestones.Domain.Shared/MT.Milestones.Domain.Shared.csproj" />
+        <Project Path="src/MT.Milestones.Domain/MT.Milestones.Domain.csproj" />
+        <Project Path="src/MT.Milestones.Application.Contracts/MT.Milestones.Application.Contracts.csproj" />
+        <Project Path="src/MT.Milestones.Application/MT.Milestones.Application.csproj" />
+        <Project Path="src/MT.Milestones.EntityFrameworkCore/MT.Milestones.EntityFrameworkCore.csproj" />
+        <Project Path="src/MT.Milestones.HttpApi/MT.Milestones.HttpApi.csproj" />
+        <Project Path="src/MT.Milestones.HttpApi.Client/MT.Milestones.HttpApi.Client.csproj" />
+        <Project Path="src/MT.Milestones.Web/MT.Milestones.Web.csproj" />
+        <Project Path="src/MT.Milestones.Installer/MT.Milestones.Installer.csproj" />
+    </Folder>
+    
+    <Folder Name="/test/">
+        <Project Path="test/MT.Milestones.TestBase/MT.Milestones.TestBase.csproj" />
+        <Project Path="test/MT.Milestones.EntityFrameworkCore.Tests/MT.Milestones.EntityFrameworkCore.Tests.csproj" />
+        <Project Path="test/MT.Milestones.Domain.Tests/MT.Milestones.Domain.Tests.csproj" />
+        <Project Path="test/MT.Milestones.Application.Tests/MT.Milestones.Application.Tests.csproj" />
+    </Folder>
+</Solution>

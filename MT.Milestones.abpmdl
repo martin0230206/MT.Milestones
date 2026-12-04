@@ -1,0 +1,62 @@
+{
+  "folders": {
+    "items": {
+      "src": {},
+      "test": {}
+    }
+  },
+  "packages": {
+    "MT.Milestones.Domain": {
+      "path": "src/MT.Milestones.Domain/MT.Milestones.Domain.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.Application.Contracts": {
+      "path": "src/MT.Milestones.Application.Contracts/MT.Milestones.Application.Contracts.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.Application": {
+      "path": "src/MT.Milestones.Application/MT.Milestones.Application.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.EntityFrameworkCore": {
+      "path": "src/MT.Milestones.EntityFrameworkCore/MT.Milestones.EntityFrameworkCore.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.HttpApi": {
+      "path": "src/MT.Milestones.HttpApi/MT.Milestones.HttpApi.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.HttpApi.Client": {
+      "path": "src/MT.Milestones.HttpApi.Client/MT.Milestones.HttpApi.Client.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.Web": {
+      "path": "src/MT.Milestones.Web/MT.Milestones.Web.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.TestBase": {
+      "path": "test/MT.Milestones.TestBase/MT.Milestones.TestBase.abppkg",
+      "folder": "test"
+    },
+    "MT.Milestones.EntityFrameworkCore.Tests": {
+      "path": "test/MT.Milestones.EntityFrameworkCore.Tests/MT.Milestones.EntityFrameworkCore.Tests.abppkg",
+      "folder": "test"
+    },
+    "MT.Milestones.Domain.Tests": {
+      "path": "test/MT.Milestones.Domain.Tests/MT.Milestones.Domain.Tests.abppkg",
+      "folder": "test"
+    },
+    "MT.Milestones.Application.Tests": {
+      "path": "test/MT.Milestones.Application.Tests/MT.Milestones.Application.Tests.abppkg",
+      "folder": "test"
+    },
+    "MT.Milestones.Domain.Shared": {
+      "path": "src/MT.Milestones.Domain.Shared/MT.Milestones.Domain.Shared.abppkg",
+      "folder": "src"
+    },
+    "MT.Milestones.Installer": {
+       "path": "src/MT.Milestones.Installer/MT.Milestones.Installer.abppkg",
+       "folder": "src"
+    }
+  }
+}

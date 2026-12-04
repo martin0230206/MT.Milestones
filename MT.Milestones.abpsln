@@ -1,0 +1,16 @@
+{
+  "id": "e639448b-3d36-4b20-81dd-0be4731c641b",
+  "template": "empty",
+  "options": {
+    "httpRequests": {
+      "ignoredUrls": [
+        "^/metrics$"
+      ]
+    }
+  },
+  "modules": {
+    "MT.Milestones": {
+      "path": "MT.Milestones.abpmdl"
+    }
+  }
+}
