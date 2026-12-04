@@ -1,0 +1,57 @@
+# MT.Milestones
+
+`MT.Milestones` 是 .NET 10 與 ABP 10.7 的業務里程碑模組。使用端可記下單據的處理時間、結果和摘要，再由 ABP 後台依單號或實體 ID 查閱歷程。
+
+## 接入記錄與儲存
+
+1. 在使用端的領域層參考 `MT.Milestones.Domain`，並在 ABP 模組加入 `[DependsOn(typeof(MilestonesDomainModule))]`。
+2. 在資料存取層參考 `MT.Milestones.EntityFrameworkCore`，並在 ABP 模組加入 `[DependsOn(typeof(MilestonesEntityFrameworkCoreModule))]`。
+3. 在存放業務表的 `DbContext` 實作 `IMilestonesDbContext`、宣告 `DbSet<Milestone> Milestones`，並加上 `[ReplaceDbContext(typeof(IMilestonesDbContext))]`。在其 `OnModelCreating` 呼叫 `builder.ConfigureMilestones()`。這樣里程碑就能和業務表使用相同的 `DbContext` 與資料庫交易。
+4. 從使用端的 EF Core 專案產生並套用資料庫移轉。
+
+資料庫內容介面和模型擴充在 `MT.Milestones.EntityFrameworkCore` 命名空間，實體在 `MT.Milestones`，而 `ReplaceDbContextAttribute` 在 `Volo.Abp.DependencyInjection`。
+
+預設資料表為 `Milestones.Milestones`。在使用端 ABP 模組的 `PreConfigureServices` 設定 `MilestonesDbProperties.DbTablePrefix` 與 `MilestonesDbProperties.DbSchema`，即可設定表名前綴和覆蓋 schema。變更前綴或 schema 後，以使用端的移轉更新實際資料庫。
+
+使用 SQLite 等沒有 schema 的資料庫時，可在宿主模型呼叫 `builder.ConfigureMilestones(tablePrefix: "", schema: null)`。
+
+## 登錄並記錄里程碑
+
+在使用端 ABP 模組的 `ConfigureServices` 登錄實體的穩定短名、單號規則和定義提供者。
+
+```csharp
+Configure<MilestoneOptions>(options =>
+{
+    options.Entities.Add<PurchaseOrder>("PurchaseOrder", order => order.Number);
+    options.DefinitionProviders.Add<PurchaseOrderMilestones>();
+});
+```
+
+```csharp
+/// <summary>宣告採購單可記錄的里程碑。</summary>
+public sealed class PurchaseOrderMilestones : MilestoneDefinitionProvider
+{
+    /// <summary>在採購單的里程碑群組加入匯入事件。</summary>
+    /// <param name="context">接收里程碑定義的上下文。</param>
+    public override void Define(IMilestoneDefinitionContext context)
+    {
+        context.AddGroup("PurchaseOrder").Add("Imported", new FixedLocalizableString("匯入完成"));
+    }
+}
+```
+
+使用端可把 `FixedLocalizableString` 換成自己的 ABP 在地化資源。記錄時注入 `IMilestoneRecorder`，從業務交易中呼叫 `await recorder.RecordAsync(order, "Imported", summary: "已匯入採購單");`。可用 `MilestoneEntityId.Format(entity)` 取得與查詢相同的實體識別值。儲存時會帶入目前租戶、操作人及關聯識別碼，發生時間採用宿主的 `IClock`。
+
+`IMilestoneRecorder.RecordAsync` 加入目前的 ABP 工作單元。呼叫端要讓業務變更與成功紀錄一同回滾，應以交易式工作單元包覆兩者。沒有目前工作單元時，記錄服務會自行開啟交易並完成寫入。
+
+在業務例外的 `catch` 呼叫 `RecordFailureAsync`，然後使用 `throw;` 保留原例外。失敗里程碑使用獨立交易，預設以例外類型作為摘要，也能傳入可呈現給使用者的摘要。若獨立寫入失敗，套件會寫入技術日誌並將控制權還給呼叫端。若外層交易的鎖會阻擋寫入，可等外層回滾後再記錄。
+
+尚未定義的名稱或無效輸入會回報驗證錯誤。選填的附加資料會序列化為 JSON，每筆上限為 4,096 個 UTF-8 位元組。
+
+## ABP 後台
+
+在同站 MVC／Razor Pages 主機參考 `MT.Milestones.Web` 與 `MT.Milestones.Application`，並在主機模組加入 `[DependsOn(typeof(MilestonesWebModule), typeof(MilestonesApplicationModule))]`。主機沿用現有的 ABP 主題與角色權限管理。
+
+在角色權限中授予「業務里程碑」群組下的「查閱里程碑」(`Milestones.View`)。有權限的使用者可從「管理 → 業務里程碑」查閱目前租戶的所有單據歷程。實體類型搭配完整單號或實體 ID 查詢，結果依發生時間由早到晚排列。
+
+開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此版本為 `0.1.0-preview.2`。
