@@ -2,6 +2,8 @@
   "culture": "zh-Hant",
   "texts": {
     "MyAccount": "我的賬戶",
-    "SamplePageMessage": "Milestones 模塊的示例頁面"
+    "SamplePageMessage": "Milestones 模塊的示例頁面",
+    "Permission:Milestones": "業務里程碑",
+    "Permission:Milestones.View": "查閱里程碑"
   }
 }

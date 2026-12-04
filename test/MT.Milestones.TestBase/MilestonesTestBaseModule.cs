@@ -9,6 +9,7 @@ using Volo.Abp.Threading;
 
 namespace MT.Milestones;
 
+/// <summary>載入 ABP 測試依賴性，讓測試能使用實際的授權流程。</summary>
 [DependsOn(
     typeof(AbpAutofacModule),
     typeof(AbpTestBaseModule),
@@ -17,26 +18,14 @@ namespace MT.Milestones;
 )]
 public class MilestonesTestBaseModule : AbpModule
 {
-    public override void ConfigureServices(ServiceConfigurationContext context)
-    {
-        context.Services.AddAlwaysAllowAuthorization();
-    }
-
+    /// <summary>初始化後執行已登錄的測試資料種入。</summary>
+    /// <param name="context">已初始化的 ABP 應用程式。</param>
     public override void OnApplicationInitialization(ApplicationInitializationContext context)
-    {
-        SeedTestData(context);
-    }
-
-    private static void SeedTestData(ApplicationInitializationContext context)
     {
         AsyncHelper.RunSync(async () =>
         {
-            using (var scope = context.ServiceProvider.CreateScope())
-            {
-                await scope.ServiceProvider
-                    .GetRequiredService<IDataSeeder>()
-                    .SeedAsync();
-            }
+            using var scope = context.ServiceProvider.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<IDataSeeder>().SeedAsync();
         });
     }
 }

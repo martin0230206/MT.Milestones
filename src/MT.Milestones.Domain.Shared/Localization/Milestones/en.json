@@ -1,7 +1,9 @@
 {
   "culture": "en",
   "texts": {
-    "MyAccount":  "My account",
-    "SamplePageMessage": "A sample page for the Milestones module"
+    "MyAccount": "My account",
+    "SamplePageMessage": "A sample page for the Milestones module",
+    "Permission:Milestones": "Business milestones",
+    "Permission:Milestones.View": "View milestones"
   }
 }

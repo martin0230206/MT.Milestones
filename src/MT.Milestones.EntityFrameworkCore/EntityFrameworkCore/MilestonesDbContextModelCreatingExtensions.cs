@@ -1,33 +1,48 @@
-﻿using Microsoft.EntityFrameworkCore;
-using Volo.Abp;
+﻿using System;
+using Microsoft.EntityFrameworkCore;
+using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace MT.Milestones.EntityFrameworkCore;
 
+/// <summary>使宿主可將里程碑資料表與索引納入自己的模型及資料庫移轉。</summary>
 public static class MilestonesDbContextModelCreatingExtensions
 {
-    public static void ConfigureMilestones(
-        this ModelBuilder builder)
+    /// <summary>使用模組預設值或宿主設定的前綴與 schema 對應里程碑資料表。</summary>
+    /// <param name="builder">宿主的 EF Core 模型建構器。</param>
+    /// <exception cref="ArgumentNullException">模型建構器或前綴未提供。</exception>
+    public static void ConfigureMilestones(this ModelBuilder builder)
     {
-        Check.NotNull(builder, nameof(builder));
+        builder.ConfigureMilestones(MilestonesDbProperties.DbTablePrefix, MilestonesDbProperties.DbSchema);
+    }
 
-        /* Configure all entities here. Example:
+    /// <summary>以個別 DbContext 指定的前綴與 schema 對應里程碑資料表。</summary>
+    /// <param name="builder">宿主的 EF Core 模型建構器。</param>
+    /// <param name="tablePrefix">要加在資料表名稱前的文字，可為空字串。</param>
+    /// <param name="schema">指定的 schema。傳入空值時交由資料庫提供者決定。</param>
+    /// <exception cref="ArgumentNullException">模型建構器或前綴未提供。</exception>
+    public static void ConfigureMilestones(this ModelBuilder builder, string tablePrefix, string? schema)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(tablePrefix);
 
-        builder.Entity<Question>(b =>
+        builder.Entity<Milestone>(milestone =>
         {
-            //Configure table & schema name
-            b.ToTable(MilestonesDbProperties.DbTablePrefix + "Questions", MilestonesDbProperties.DbSchema);
+            milestone.ToTable(tablePrefix + MilestonesDbProperties.TableName, schema);
+            milestone.ConfigureByConvention();
 
-            b.ConfigureByConvention();
+            milestone.Property(item => item.EntityType).IsRequired().HasMaxLength(MilestoneConsts.MaxEntityTypeLength);
+            milestone.Property(item => item.EntityId).IsRequired().HasMaxLength(MilestoneConsts.MaxEntityIdLength);
+            milestone.Property(item => item.BusinessKey).HasMaxLength(MilestoneConsts.MaxBusinessKeyLength);
+            milestone.Property(item => item.Name).IsRequired().HasMaxLength(MilestoneConsts.MaxNameLength);
+            milestone.Property(item => item.Outcome).HasConversion<byte>().IsRequired();
+            milestone.Property(item => item.OccurredAt).IsRequired();
+            milestone.Property(item => item.Actor).HasMaxLength(MilestoneConsts.MaxActorLength);
+            milestone.Property(item => item.CorrelationId).HasMaxLength(MilestoneConsts.MaxCorrelationIdLength);
+            milestone.Property(item => item.Summary).HasMaxLength(MilestoneConsts.MaxSummaryLength);
 
-            //Properties
-            b.Property(q => q.Title).IsRequired().HasMaxLength(QuestionConsts.MaxTitleLength);
-
-            //Relations
-            b.HasMany(question => question.Tags).WithOne().HasForeignKey(qt => qt.QuestionId);
-
-            //Indexes
-            b.HasIndex(q => q.CreationTime);
+            milestone.HasIndex(item => new { item.TenantId, item.EntityType, item.EntityId, item.OccurredAt, item.Id });
+            milestone.HasIndex(item => new { item.TenantId, item.EntityType, item.BusinessKey, item.OccurredAt, item.Id });
+            milestone.HasIndex(item => new { item.TenantId, item.Name, item.Outcome, item.OccurredAt });
         });
-        */
     }
 }
