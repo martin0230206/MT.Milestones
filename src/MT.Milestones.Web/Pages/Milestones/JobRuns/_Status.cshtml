@@ -1,0 +1,18 @@
+@using Microsoft.AspNetCore.Mvc.Localization
+@using MT.Milestones
+@using MT.Milestones.Localization
+@model MilestoneJobRunStatus
+@inject IHtmlLocalizer<MilestonesResource> L
+
+@switch (Model)
+{
+    case MilestoneJobRunStatus.Completed:
+        <span abp-badge-pill="Success" data-job-run-status="completed">@L["JobRunsPage:Completed"]</span>
+        break;
+    case MilestoneJobRunStatus.Failed:
+        <span abp-badge-pill="Danger" data-job-run-status="failed">@L["JobRunsPage:Failed"]</span>
+        break;
+    default:
+        <span abp-badge-pill="Secondary" data-job-run-status="started">@L["JobRunsPage:Started"]</span>
+        break;
+}

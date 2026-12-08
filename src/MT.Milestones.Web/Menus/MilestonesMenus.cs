@@ -14,4 +14,9 @@ public class MilestonesMenus
     /// 查閱頁面用於標示目前所在選單的識別名稱。
     /// </summary>
     public const string Timeline = Prefix + ".Timeline";
+
+    /// <summary>
+    /// 排程執行清單和明細使用的選單識別名稱。
+    /// </summary>
+    public const string JobRuns = Prefix + ".JobRuns";
 }

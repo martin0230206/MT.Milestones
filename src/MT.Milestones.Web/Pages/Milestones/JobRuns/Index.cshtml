@@ -1,0 +1,144 @@
+@page
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.Localization
+@using Microsoft.AspNetCore.Mvc.Rendering
+@using MT.Milestones
+@using MT.Milestones.Localization
+@using MT.Milestones.Web.Menus
+@using MT.Milestones.Web.Pages.Milestones.JobRuns
+@using Volo.Abp.AspNetCore.Mvc.UI.Layout
+@using Volo.Abp.AspNetCore.Mvc.UI.Theming
+@using Volo.Abp.UI.Navigation.Localization.Resource
+@model IndexModel
+@inject IHtmlLocalizer<MilestonesResource> L
+@inject IHtmlLocalizer<AbpUiNavigationResource> Navigation
+@inject IPageLayout PageLayout
+@inject IThemeManager ThemeManager
+
+@{
+    Layout = ThemeManager.CurrentTheme.GetLayout(StandardLayouts.Application);
+    PageLayout.Content.Title = L["Menu:MilestoneJobRuns"].Value;
+    PageLayout.Content.BreadCrumb.Add(Navigation["Menu:Administration"].Value);
+    PageLayout.Content.BreadCrumb.Add(L["Menu:MilestoneJobRuns"].Value);
+    PageLayout.Content.MenuItemName = MilestonesMenus.JobRuns;
+
+    var statuses = new[]
+    {
+        new SelectListItem(L["JobRunsPage:AllStatuses"].Value, string.Empty),
+        new SelectListItem(L["JobRunsPage:Started"].Value, nameof(MilestoneJobRunStatus.Started)),
+        new SelectListItem(L["JobRunsPage:Completed"].Value, nameof(MilestoneJobRunStatus.Completed)),
+        new SelectListItem(L["JobRunsPage:Failed"].Value, nameof(MilestoneJobRunStatus.Failed))
+    };
+}
+
+<p class="text-body-secondary">@L["JobRunsPage:Introduction"]</p>
+
+@if (Model.JobOptions.Count == 0)
+{
+    <abp-card>
+        <abp-card-body>
+            <p id="job-run-empty-jobs" class="text-body-secondary mb-0">@L["JobRunsPage:NoJobs"]</p>
+        </abp-card-body>
+    </abp-card>
+}
+else
+{
+    <abp-card class="mb-3">
+        <abp-card-header>
+            <h2 class="h5 mb-0">@L["JobRunsPage:Filters"]</h2>
+        </abp-card-header>
+        <abp-card-body>
+            <div asp-validation-summary="ModelOnly" class="text-danger"></div>
+            <form id="job-run-filters" method="get" asp-page="/Milestones/JobRuns/Index">
+                <div class="row g-3 align-items-md-end">
+                    <div class="col-12 col-md-5">
+                        <label for="job-run-job" class="form-label">@L["JobRunsPage:Job"]</label>
+                        <select asp-for="Job" asp-items="Model.JobOptions" id="job-run-job" class="form-select"></select>
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label for="job-run-status" class="form-label">@L["JobRunsPage:Status"]</label>
+                        <select asp-for="Status" asp-items="statuses" id="job-run-status" class="form-select" aria-describedby="job-run-started-description"></select>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <abp-button id="job-run-search" button-type="Primary" type="submit" text="@L["MilestonesPage:Search"].Value" />
+                    </div>
+                </div>
+            </form>
+            <p class="small text-body-secondary mt-2 mb-0" id="job-run-started-description">@L["JobRunsPage:StartedDescription"]</p>
+        </abp-card-body>
+    </abp-card>
+
+    @if (ViewData.ModelState.IsValid)
+    {
+        <abp-card id="job-run-history">
+            <abp-card-header class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+                <h2 class="h5 mb-0" id="job-run-history-title">@L["JobRunsPage:RecentRuns"]</h2>
+                <span id="job-run-result-count" class="small text-body-secondary">@L["MilestonesPage:ResultCount", Model.TotalCount]</span>
+            </abp-card-header>
+            <abp-card-body>
+                @if (Model.Runs.Count == 0)
+                {
+                    <div id="job-run-empty" class="text-center py-4">
+                        <h3 class="h6">@L["JobRunsPage:NoRuns"]</h3>
+                        <p class="text-body-secondary mb-0">@L["JobRunsPage:NoRunsHint"]</p>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-responsive" role="region" aria-labelledby="job-run-history-title" tabindex="0">
+                        <abp-table striped-rows="true" class="align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th scope="Column" aria-sort="descending" class="text-nowrap">@L["JobRunsPage:StartedAt"]</th>
+                                    <th scope="Column" class="text-nowrap">@L["JobRunsPage:Status"]</th>
+                                    <th scope="Column" class="text-nowrap">@L["JobRunsPage:Duration"]</th>
+                                    <th scope="Column">@L["MilestonesPage:Summary"]</th>
+                                    <th scope="Column">@L["JobRunsPage:Actions"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var run in Model.Runs)
+                                {
+                                    var startedAt = run.StartedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture);
+                                    <tr data-job-run-row>
+                                        <td class="text-nowrap">
+                                            <time datetime="@run.StartedAt.ToString("O", CultureInfo.InvariantCulture)">@startedAt</time>
+                                        </td>
+                                        <td class="text-nowrap">
+                                            <partial name="/Pages/Milestones/JobRuns/_Status.cshtml" model="run.Status" />
+                                        </td>
+                                        <td class="text-nowrap" data-job-run-duration>@(JobRunViewFormatting.GetDuration(run) ?? "—")</td>
+                                        <td class="text-break" data-job-run-summary>@(string.IsNullOrWhiteSpace(run.LatestSummary) ? "—" : run.LatestSummary)</td>
+                                        <td class="text-nowrap">
+                                            <a asp-page="/Milestones/JobRuns/Details"
+                                               asp-route-job="@Model.Job" asp-route-status="@Model.Status"
+                                               asp-route-pageNumber="@Model.PageNumber" asp-route-runId="@run.RunId"
+                                               class="btn btn-outline-primary btn-sm" data-job-run-detail
+                                               aria-label="@L["JobRunsPage:DetailsOfRun", startedAt].Value">@L["JobRunsPage:ViewDetails"]</a>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </abp-table>
+                    </div>
+                    @if (Model.PageCount > 1)
+                    {
+                        <nav class="d-flex flex-wrap gap-2 align-items-center justify-content-end mt-3" aria-label="@L["JobRunsPage:Pagination"].Value">
+                            <span id="job-run-page-number" class="small text-body-secondary me-1">@L["JobRunsPage:PageOfTotal", Model.PageNumber, Model.PageCount]</span>
+                            @if (Model.PageNumber > 1)
+                            {
+                                <a asp-page="/Milestones/JobRuns/Index" asp-route-job="@Model.Job" asp-route-status="@Model.Status"
+                                   asp-route-pageNumber="@(Model.PageNumber - 1)" id="job-run-previous-page" class="btn btn-outline-secondary btn-sm">@L["JobRunsPage:PreviousPage"]</a>
+                            }
+                            @if (Model.PageNumber < Model.PageCount)
+                            {
+                                <a asp-page="/Milestones/JobRuns/Index" asp-route-job="@Model.Job" asp-route-status="@Model.Status"
+                                   asp-route-pageNumber="@(Model.PageNumber + 1)" id="job-run-next-page" class="btn btn-outline-secondary btn-sm">@L["JobRunsPage:NextPage"]</a>
+                            }
+                        </nav>
+                    }
+                }
+            </abp-card-body>
+        </abp-card>
+    }
+}

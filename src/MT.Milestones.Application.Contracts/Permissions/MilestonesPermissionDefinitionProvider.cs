@@ -15,5 +15,8 @@ public class MilestonesPermissionDefinitionProvider : PermissionDefinitionProvid
             MilestonesPermissions.GroupName, LocalizableString.Create<MilestonesResource>("Permission:Milestones"));
         group.AddPermission(
             MilestonesPermissions.View, LocalizableString.Create<MilestonesResource>("Permission:Milestones.View"));
+        group.AddPermission(
+            MilestonesPermissions.JobRuns.View,
+            LocalizableString.Create<MilestonesResource>("Permission:Milestones.JobRuns.View"));
     }
 }

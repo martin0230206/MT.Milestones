@@ -29,5 +29,13 @@ public sealed class MilestoneTestDefinitionProvider : MilestoneDefinitionProvide
         order.Add(Failed);
         order.Add(Rejected);
         order.Add(Retried);
+
+        var job = context.AddGroup(MilestoneTestJobRun.EntityType);
+        job.Add(MilestoneTestJobRun.Started);
+        job.Add(MilestoneTestJobRun.Completed);
+        job.Add(MilestoneTestJobRun.Failed);
+        job.Add(MilestoneTestJobRun.Step);
+
+        context.AddGroup(MilestoneTestArchivedJobRun.EntityType).Add(MilestoneTestJobRun.Started);
     }
 }

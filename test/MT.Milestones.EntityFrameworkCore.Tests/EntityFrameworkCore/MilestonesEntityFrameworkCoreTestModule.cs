@@ -9,6 +9,7 @@ using Volo.Abp.Data;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.EntityFrameworkCore.Sqlite;
 using Volo.Abp.Modularity;
+using Volo.Abp.Localization;
 
 namespace MT.Milestones.EntityFrameworkCore;
 
@@ -22,7 +23,7 @@ public class MilestonesEntityFrameworkCoreTestModule : AbpModule
 {
     private SqliteConnection? _databaseKeeper;
 
-    /// <summary>配置測試資料庫、宿主 DbContext、權限來源及採購單里程碑定義。</summary>
+    /// <summary>配置測試資料庫、宿主 DbContext、權限來源及採購單與排程里程碑定義。</summary>
     /// <param name="context">目前模組的依賴注入設定內容。</param>
     public override void ConfigureServices(ServiceConfigurationContext context)
     {
@@ -41,6 +42,14 @@ public class MilestonesEntityFrameworkCoreTestModule : AbpModule
         Configure<MilestoneOptions>(options =>
         {
             options.Entities.Add<MilestoneTestOrder>(MilestoneTestDefinitionProvider.EntityType, order => order.Number);
+            options.Entities.Add<MilestoneTestJobRun>(MilestoneTestJobRun.EntityType, run => run.JobKey);
+            options.Entities.Add<MilestoneTestArchivedJobRun>(
+                MilestoneTestArchivedJobRun.EntityType, _ => MilestoneTestJobRun.Import);
+            options.JobRuns.Add(MilestoneTestJobRun.EntityType, MilestoneTestJobRun.Import,
+                MilestoneTestJobRun.Started, MilestoneTestJobRun.Completed, MilestoneTestJobRun.Failed,
+                new FixedLocalizableString("ERP 匯入"));
+            options.JobRuns.Add(MilestoneTestJobRun.EntityType, MilestoneTestJobRun.Export,
+                MilestoneTestJobRun.Started, MilestoneTestJobRun.Completed, MilestoneTestJobRun.Failed);
             options.DefinitionProviders.Add<MilestoneTestDefinitionProvider>();
         });
     }

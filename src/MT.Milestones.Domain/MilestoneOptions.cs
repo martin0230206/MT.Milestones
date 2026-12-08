@@ -13,6 +13,9 @@ public sealed class MilestoneOptions
     /// <summary>取得實體類型及業務單號規則的登錄集合。</summary>
     public MilestoneEntityRegistry Entities { get; } = new();
 
+    /// <summary>取得供排程查閱使用的定義登錄集合。</summary>
+    public MilestoneJobRunRegistry JobRuns { get; } = new();
+
     /// <summary>取得使用端載入的定義提供者類型清單。</summary>
     public ITypeList<MilestoneDefinitionProvider> DefinitionProviders { get; } = new TypeList<MilestoneDefinitionProvider>();
 }

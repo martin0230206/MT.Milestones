@@ -18,5 +18,6 @@ public class MilestonesEntityFrameworkCoreModule : AbpModule
         context.Services.AddAbpDbContext<MilestonesDbContext>(
             options => options.ReplaceDbContext<IMilestonesDbContext>());
         context.Services.AddTransient<IMilestoneRepository, EfCoreMilestoneRepository>();
+        context.Services.AddTransient<IMilestoneJobRunRepository, EfCoreMilestoneJobRunRepository>();
     }
 }

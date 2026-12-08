@@ -10,13 +10,16 @@ internal sealed class MilestoneTestPermissionStore : IPermissionStore
     /// <summary>獲授予里程碑查閱權限的測試角色。</summary>
     public const string GrantedRole = "milestones-reader";
 
+    /// <summary>只獲授予排程查閱權限的測試角色。</summary>
+    public const string JobReaderRole = "job-runs-reader";
+
     /// <inheritdoc />
     public Task<bool> IsGrantedAsync(string name, string providerName, string providerKey)
     {
         return Task.FromResult(
-            name == MilestonesPermissions.View &&
             providerName == RolePermissionValueProvider.ProviderName &&
-            providerKey == GrantedRole);
+            ((name == MilestonesPermissions.View && providerKey == GrantedRole) ||
+             (name == MilestonesPermissions.JobRuns.View && providerKey == JobReaderRole)));
     }
 
     /// <inheritdoc />

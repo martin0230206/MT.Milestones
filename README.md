@@ -1,6 +1,6 @@
 # MT.Milestones
 
-`MT.Milestones` 是業務里程碑模組。使用端可記下單據的處理時間、結果和摘要，再由 ABP 後台依單號或實體 ID 查閱歷程。
+`MT.Milestones` 記錄業務事件與排程執行進度。ABP 後台可依單號或實體 ID 查看單據歷程，也可依排程名稱查看歷次執行。
 
 ## 版本相容性
 
@@ -93,3 +93,76 @@ await recorder.RecordRejectionAsync(
 在角色權限中授予「業務里程碑」群組下的「查閱里程碑」(`Milestones.View`)。有權限的使用者可從「管理 → 業務里程碑」查閱目前租戶的所有單據歷程。實體類型搭配完整單號或實體 ID 查詢，結果依發生時間由早到晚排列。
 
 開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此相容版為 `0.1.0-preview.5`。
+
+## 排程執行紀錄
+
+同站 MVC／Razor Pages 主機依上節接入模組後，可在「業務里程碑」群組授予獨立的查閱權限 `Milestones.JobRuns.View`。使用者從「管理 → 排程執行紀錄」選擇排程，查看目前租戶的歷次執行。清單依開始時間由新到舊分頁，可依狀態篩選並點開單次時間軸。頁面使用同站的 `IMilestoneJobRunQueryAppService`。
+
+在宿主模組的 `ConfigureServices` 登錄排程用的實體、事件和對應的排程。每支排程使用固定的代碼作為 `BusinessKey`，每次執行使用新的 ID 作為 `EntityId`。排程的 `EntityType` 使用套件保留的 `JobRun.` 前綴。即使之後移除排程登錄，該類型的歷史仍受排程查閱權限保護。可在同一類型用不同代碼登錄多支排程，代碼須穩定且在宿主資料庫的定序規則下唯一。
+
+```csharp
+Configure<MilestoneOptions>(options =>
+{
+    options.Entities.Add<ErpImportRun>("JobRun.ErpImport", run => run.JobKey);
+    options.DefinitionProviders.Add<ErpImportMilestones>();
+    options.JobRuns.Add(
+        entityType: "JobRun.ErpImport",
+        jobKey: "ERP-IMPORT",
+        startedEventName: "Started",
+        completedEventName: "Completed",
+        failedEventName: "Failed",
+        displayName: new FixedLocalizableString("ERP 採購單匯入"));
+});
+```
+
+```csharp
+/// <summary>代表一次 ERP 匯入執行，提供各里程碑共用的主鍵。</summary>
+/// <param name="id">每次執行產生的新主鍵。</param>
+public sealed class ErpImportRun(Guid id) : Volo.Abp.Domain.Entities.Entity<Guid>(id)
+{
+    /// <summary>取得 ERP 匯入排程的固定代碼。</summary>
+    public string JobKey => "ERP-IMPORT";
+}
+
+/// <summary>宣告 ERP 匯入可記錄的事件。</summary>
+public sealed class ErpImportMilestones : MilestoneDefinitionProvider
+{
+    /// <summary>在排程的事件群組加入開始、進度、完成和失敗。</summary>
+    /// <param name="context">接收事件定義的上下文。</param>
+    public override void Define(IMilestoneDefinitionContext context)
+    {
+        var events = context.AddGroup("JobRun.ErpImport");
+        events.Add("Started", new FixedLocalizableString("開始匯入"));
+        events.Add("Progressed", new FixedLocalizableString("匯入進度"));
+        events.Add("Completed", new FixedLocalizableString("匯入完成"));
+        events.Add("Failed", new FixedLocalizableString("匯入失敗"));
+    }
+}
+```
+
+在背景工作中注入現有的 `IMilestoneRecorder`，以同一個執行實體寫入開始、進度和結果。以下的匯入方法由宿主提供。
+
+```csharp
+var run = new ErpImportRun(Guid.NewGuid());
+await recorder.RecordAsync(run, "Started", outcome: MilestoneOutcome.Information);
+
+try
+{
+    var imported = await ImportFirstBatchAsync();
+    await recorder.RecordAsync(run, "Progressed",
+        summary: $"已匯入 {imported} 筆。", outcome: MilestoneOutcome.Information);
+
+    imported += await ImportRemainingBatchesAsync();
+    await recorder.RecordAsync(run, "Completed", summary: $"已匯入 {imported} 筆。");
+}
+catch (Exception exception)
+{
+    await recorder.RecordFailureAsync(run, "Failed", exception,
+        summary: exception is TimeoutException ? "ERP 連線逾時。" : null);
+    throw;
+}
+```
+
+清單會列出已寫入開始事件的執行。完成和失敗各依登錄的事件名稱及其對應結果判斷。若已開始但尚未保存終態，畫面會顯示沒有結束紀錄，像是程序已停止、寫入未成功或排程仍在執行，都可能出現這個狀態。若希望在排程尚未結束時就看到進度，請讓各進度點的業務工作單元及時提交，或在沒有業務工作單元的範圍記錄。
+
+排程事件沿用既有里程碑表。原本已完成里程碑資料庫移轉的宿主可以直接使用既有 schema。新版排程清單依登錄後的 `JobRun.` 類型讀取紀錄，採用其他類型寫入的舊紀錄沿用原查閱方式。

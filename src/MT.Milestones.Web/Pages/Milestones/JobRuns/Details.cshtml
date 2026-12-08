@@ -1,0 +1,110 @@
+@page
+@using System.Globalization
+@using Microsoft.AspNetCore.Mvc.Localization
+@using MT.Milestones
+@using MT.Milestones.Localization
+@using MT.Milestones.Web.Menus
+@using MT.Milestones.Web.Pages.Milestones.JobRuns
+@using Volo.Abp.AspNetCore.Mvc.UI.Layout
+@using Volo.Abp.AspNetCore.Mvc.UI.Theming
+@using Volo.Abp.UI.Navigation.Localization.Resource
+@model DetailsModel
+@inject IHtmlLocalizer<MilestonesResource> L
+@inject IHtmlLocalizer<AbpUiNavigationResource> Navigation
+@inject IPageLayout PageLayout
+@inject IThemeManager ThemeManager
+
+@{
+    Layout = ThemeManager.CurrentTheme.GetLayout(StandardLayouts.Application);
+    PageLayout.Content.Title = L["JobRunsPage:Details"].Value;
+    PageLayout.Content.BreadCrumb.Add(Navigation["Menu:Administration"].Value);
+    PageLayout.Content.BreadCrumb.Add(L["Menu:MilestoneJobRuns"].Value);
+    PageLayout.Content.BreadCrumb.Add(L["JobRunsPage:Details"].Value);
+    PageLayout.Content.MenuItemName = MilestonesMenus.JobRuns;
+    var details = Model.Details;
+}
+
+<a asp-page="/Milestones/JobRuns/Index" asp-route-job="@Model.Job" asp-route-status="@Model.Status"
+   asp-route-pageNumber="@Model.PageNumber" id="job-run-back" class="btn btn-outline-secondary mb-3">@L["JobRunsPage:BackToList"]</a>
+
+@if (details?.Run is not { } run)
+{
+    <abp-card>
+        <abp-card-body>
+            <p id="job-run-detail-empty" class="text-body-secondary mb-0">@L["JobRunsPage:MissingRun"]</p>
+        </abp-card-body>
+    </abp-card>
+}
+else
+{
+    var errorSummary = run.Status == MilestoneJobRunStatus.Failed ? details.TerminalSummary : null;
+    <abp-card class="mb-3" id="job-run-result">
+        <abp-card-header class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+            <h2 class="h5 mb-0">@Model.SelectedJob?.DisplayName</h2>
+            <partial name="/Pages/Milestones/JobRuns/_Status.cshtml" model="run.Status" />
+        </abp-card-header>
+        <abp-card-body>
+            <dl class="row gy-2 mb-0">
+                <div class="col-12 col-sm-4">
+                    <dt>@L["JobRunsPage:StartedAt"]</dt>
+                    <dd class="mb-0"><time datetime="@run.StartedAt.ToString("O", CultureInfo.InvariantCulture)">@run.StartedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)</time></dd>
+                </div>
+                <div class="col-12 col-sm-4">
+                    <dt>@L["JobRunsPage:FinishedAt"]</dt>
+                    <dd class="mb-0">
+                        @if (run.FinishedAt is { } finishedAt)
+                        {
+                            <time datetime="@finishedAt.ToString("O", CultureInfo.InvariantCulture)">@finishedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)</time>
+                        }
+                        else
+                        {
+                            <span>—</span>
+                        }
+                    </dd>
+                </div>
+                <div class="col-12 col-sm-4">
+                    <dt>@L["JobRunsPage:Duration"]</dt>
+                    <dd id="job-run-detail-duration" class="mb-0">@(JobRunViewFormatting.GetDuration(run) ?? "—")</dd>
+                </div>
+            </dl>
+            @if (run.Status == MilestoneJobRunStatus.Started)
+            {
+                <p class="mt-3 mb-0 small text-body-secondary">@L["JobRunsPage:StartedDescription"]</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(errorSummary))
+            {
+                <div id="job-run-detail-error" class="alert alert-danger mt-3 mb-0">
+                    <h3 class="h6">@L["JobRunsPage:ErrorSummary"]</h3>
+                    <p class="mb-0 text-break">@errorSummary</p>
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(run.LatestSummary) && run.LatestSummary != errorSummary)
+            {
+                <p id="job-run-detail-summary" class="mt-3 mb-0 text-break">@run.LatestSummary</p>
+            }
+        </abp-card-body>
+    </abp-card>
+
+    <abp-card>
+        <abp-card-header>
+            <h2 class="h5 mb-0" id="job-run-timeline-title">@L["JobRunsPage:Timeline"]</h2>
+        </abp-card-header>
+        <abp-card-body>
+            <ol id="job-run-detail-timeline" class="list-group list-group-flush" aria-labelledby="job-run-timeline-title">
+                @foreach (var item in details.Timeline)
+                {
+                    <li class="list-group-item px-0">
+                        <div class="d-flex flex-wrap column-gap-3 align-items-baseline">
+                            <time class="small text-body-secondary text-nowrap" datetime="@item.OccurredAt.ToString("O", CultureInfo.InvariantCulture)">@item.OccurredAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)</time>
+                            <strong class="text-break">@item.DisplayName</strong>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(item.Summary))
+                        {
+                            <p class="mb-0 text-break">@item.Summary</p>
+                        }
+                    </li>
+                }
+            </ol>
+        </abp-card-body>
+    </abp-card>
+}
