@@ -8,6 +8,39 @@
 
 `.NET 10／ABP 10.7` 的套件與原始碼可在 Git 的 `feature/milestone-rejection` 分支查閱。Microsoft 已於 2026 年 11 月 10 日結束 .NET 9 支援。 [Microsoft .NET 支援生命週期](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)
 
+## 從 GitHub Packages 安裝
+
+### 使用端需要安裝哪些套件
+
+使用 EF Core 記錄業務事件或排程進度時，**直接安裝前兩個套件**。需要在同站 MVC／Razor Pages 後台查閱單據歷程與排程執行紀錄時，**再安裝後兩個套件，共四個**。
+
+| 使用端專案 | 直接安裝的 NuGet 套件 | 用途 |
+| --- | --- | --- |
+| `YourProject.Domain` | `MT.Milestones.Domain` | 登錄事件、注入 `IMilestoneRecorder` 記錄里程碑 |
+| `YourProject.EntityFrameworkCore` | `MT.Milestones.EntityFrameworkCore` | 設定資料表與儲存服務 |
+| `YourProject.Application` | `MT.Milestones.Application` | 提供後台查詢服務及權限檢查 |
+| `YourProject.Web` | `MT.Milestones.Web` | 加入後台選單、查詢頁面與明細 |
+
+NuGet 會自動帶入 `MT.Milestones.Domain.Shared`，接入後台時也會帶入 `MT.Milestones.Application.Contracts`。這兩個相依套件無須另外安裝。
+
+### 設定套件來源與安裝
+
+在使用端的 NuGet 套件來源加入 `https://nuget.pkg.github.com/OWNER/index.json`，將 `OWNER` 換成此儲存庫所屬的 GitHub 帳號或組織，並保留 nuget.org 以還原 ABP 等相依套件。
+
+本機使用具有套件讀取權限的 GitHub 帳號及具備 `read:packages` 的傳統個人存取權杖（PAT classic）登入。請勿將權杖提交至 Git。其他儲存庫的 GitHub Actions 可在取得套件讀取授權後，使用具備 `packages: read` 的 `GITHUB_TOKEN`。詳見 [GitHub 的 NuGet 驗證與安裝說明](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry)。
+
+以下以 `v1.2.3-preview.1` 為例。請從使用端方案根目錄執行，將專案路徑換成實際位置，所有套件使用相同的已發布版號，去掉 Git 標籤開頭的 `v`。
+
+```shell
+# 記錄與儲存
+dotnet add src/YourProject.Domain package MT.Milestones.Domain --version 1.2.3-preview.1
+dotnet add src/YourProject.EntityFrameworkCore package MT.Milestones.EntityFrameworkCore --version 1.2.3-preview.1
+
+# 需要同站後台時再執行
+dotnet add src/YourProject.Application package MT.Milestones.Application --version 1.2.3-preview.1
+dotnet add src/YourProject.Web package MT.Milestones.Web --version 1.2.3-preview.1
+```
+
 ## 接入記錄與儲存
 
 1. 在使用端的領域層參考 `MT.Milestones.Domain`，並在 ABP 模組加入 `[DependsOn(typeof(MilestonesDomainModule))]`。
@@ -88,11 +121,9 @@ await recorder.RecordRejectionAsync(
 
 ## ABP 後台
 
-在同站 MVC／Razor Pages 主機參考 `MT.Milestones.Web` 與 `MT.Milestones.Application`，並在主機模組加入 `[DependsOn(typeof(MilestonesWebModule), typeof(MilestonesApplicationModule))]`。主機沿用現有的 ABP 主題與角色權限管理。
+在使用端的應用層模組加入 `[DependsOn(typeof(MilestonesApplicationModule))]`，在同站 MVC／Razor Pages 主機模組加入 `[DependsOn(typeof(MilestonesWebModule))]`，並確認主機已載入使用端的應用層模組。若查詢服務與頁面都安裝在同一個主機專案，可直接在主機模組加入 `[DependsOn(typeof(MilestonesWebModule), typeof(MilestonesApplicationModule))]`。主機沿用現有的 ABP 主題與角色權限管理。
 
 在角色權限中授予「業務里程碑」群組下的「查閱里程碑」(`Milestones.View`)。有權限的使用者可從「管理 → 業務里程碑」查閱目前租戶的所有單據歷程。實體類型搭配完整單號或實體 ID 查詢，結果依發生時間由早到晚排列。
-
-開發期間可透過專案參考接入模組，也可以將 `src` 下的分層專案打包成 NuGet 套件。此相容版為 `0.1.0-preview.5`。
 
 ## 排程執行紀錄
 
@@ -166,3 +197,36 @@ catch (Exception exception)
 清單會列出已寫入開始事件的執行。完成和失敗各依登錄的事件名稱及其對應結果判斷。若已開始但尚未保存終態，畫面會顯示沒有結束紀錄，像是程序已停止、寫入未成功或排程仍在執行，都可能出現這個狀態。若希望在排程尚未結束時就看到進度，請讓各進度點的業務工作單元及時提交，或在沒有業務工作單元的範圍記錄。
 
 排程事件沿用既有里程碑表。原本已完成里程碑資料庫移轉的宿主可以直接使用既有 schema。新版排程清單依登錄後的 `JobRun.` 類型讀取紀錄，採用其他類型寫入的舊紀錄沿用原查閱方式。
+
+## GitHub Actions 建置與發布
+
+工作流程建置完整方案，只發布[安裝說明](#使用端需要安裝哪些套件)中的四個直接安裝套件與兩個相依套件。`MT.Milestones.HttpApi`、`MT.Milestones.HttpApi.Client` 和 `MT.Milestones.Installer` 保留原始碼並參與建置，不打包或發布。
+
+**Git 標籤是所有分層套件唯一的版本來源。** 使用小寫 `v` 加三段版號，可附預發行識別碼。例如 `v1.2.3` 會產生 `1.2.3`，`v1.2.3-rc.1` 會產生 `1.2.3-rc.1`。不接受省略版本段、數字前置零或 `+build` 中繼資料。發布時無須修改 `common.props` 或各專案檔。
+
+| [工作流程](.github/workflows/ci-cd.yml) 的觸發方式 | 執行內容 |
+| --- | --- |
+| PR、推送至 `main`、手動選擇分支 | 以 Release 組態還原、建置及測試，提供 `test-results` 報告 |
+| 手動選擇版本標籤 | 另依標籤打包、核對套件清單與版號，提供 `nuget-packages` 下載 |
+| 推送 `v*` 標籤 | 驗證標籤並完成上述步驟後，發布至 GitHub Packages |
+
+整合測試使用記憶體 SQLite，無須設定外部資料庫。建議在 GitHub 設定 `v*` 標籤規則，限制可建立或變更發行標籤的人員。
+
+1. 確認 GitHub 儲存庫已啟用 Actions，且組織允許建立套件。發布工作使用內建的 `GITHUB_TOKEN` 與 `packages: write`，無須建立發布用 PAT。若套件已存在，請確認該儲存庫有寫入權限。
+2. 將工作流程與要發布的程式碼提交並推送至 GitHub。每次變更套件內容都應使用新標籤。
+3. 在要發布的提交上建立並推送標籤。以下以遠端名稱 `origin` 及預覽版 `v1.2.3-preview.1` 為例。
+
+```shell
+git tag -a v1.2.3-preview.1 -m "發布 1.2.3-preview.1"
+git push origin v1.2.3-preview.1
+```
+
+驗證通過後，發布工作直接使用該次建置的套件。若部分套件已上傳，可重新執行失敗的發布工作，略過已存在的版本。首次發布後，請在 GitHub Packages 確認套件可見性及使用端的讀取權限。
+
+### 本機打包
+
+未加標籤時仍可執行 `dotnet build` 與 `dotnet test`。要在本機試打包，請在乾淨的工作目錄切換至有且只有一個 `v*` 版本標籤的提交，並於專案根目錄使用 PowerShell 7 執行下列命令。腳本只讀取目前提交的標籤，不會建立標籤或發布套件。
+
+```powershell
+dotnet pack MT.Milestones.slnx -c Release -o artifacts/packages "-p:MilestonesGitTag=$(./eng/Get-PackageTag.ps1)"
+```

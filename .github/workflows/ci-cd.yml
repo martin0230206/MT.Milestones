@@ -1,0 +1,121 @@
+name: 驗證與發布 NuGet 套件
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: 建置、測試與封裝
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 取得原始碼
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 僅將驗證通過的標籤傳給後續各步驟，讓還原、建置、測試及封裝使用相同版本。
+      - name: 從 Git 標籤取得套件版本
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $tag = ./eng/Get-PackageTag.ps1
+          "MilestonesGitTag=$tag" >> $env:GITHUB_ENV
+
+      - name: 安裝 .NET 9 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: 還原發行組態的相依套件
+        run: dotnet restore MT.Milestones.slnx -p:Configuration=Release
+
+      - name: 建置方案
+        run: dotnet build MT.Milestones.slnx -c Release --no-restore
+
+      # 各測試專案在自己的 TestResults 目錄產生報告，避免平行執行時互相覆寫。
+      - name: 執行測試並產生報告
+        id: tests
+        run: dotnet test MT.Milestones.slnx -c Release --no-build --logger "trx;LogFileName=results.trx"
+
+      # 測試失敗時仍保留已生成的 TRX，不會繼續封裝。
+      - name: 上傳測試報告
+        if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: test/*/TestResults/results.trx
+          if-no-files-found: error
+
+      - name: 封裝發行組態的建置產物
+        if: github.ref_type == 'tag'
+        run: >-
+          dotnet pack MT.Milestones.slnx -c Release --no-build -o artifacts/packages
+          -p:RepositoryUrl="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          -p:RepositoryType=git
+
+      # 只接受下列六個套件。缺件、版號錯誤或多出其他套件都會阻止上傳與發布。
+      - name: 核對套件清單與版本
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $expected = @(
+            'MT.Milestones.Domain.Shared'
+            'MT.Milestones.Domain'
+            'MT.Milestones.EntityFrameworkCore'
+            'MT.Milestones.Application.Contracts'
+            'MT.Milestones.Application'
+            'MT.Milestones.Web'
+          ) | ForEach-Object { "$_.$version.nupkg" }
+          $actual = @(Get-ChildItem artifacts/packages/*.nupkg -File -Name)
+          $diff = Compare-Object $expected $actual -CaseSensitive
+          if ($diff) {
+            $diff | Format-Table
+            throw '產出的套件與發布清單或 Git 標籤的版本不符。'
+          }
+
+      - name: 上傳已驗證的套件
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nuget-packages
+          path: artifacts/packages/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    name: 發布至 GitHub Packages
+    needs: ci
+    if: github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - name: 安裝 .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 下載本次驗證通過的套件
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nuget-packages
+          path: artifacts/packages
+
+      # 發布會寫入儲存庫擁有者的套件來源。部分成功後重跑時略過已存在的版本。
+      - name: 發布尚未上傳的套件版本
+        env:
+          NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          dotnet nuget push "artifacts/packages/*.nupkg"
+          --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json"
+          --api-key "$NUGET_AUTH_TOKEN" --skip-duplicate

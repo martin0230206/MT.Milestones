@@ -4,12 +4,22 @@
         <TargetFramework>net9.0</TargetFramework>
         <AbpVersion>9.2.4</AbpVersion>
         <AspNetCorePackageVersion>9.0.4</AspNetCorePackageVersion>
-        <Version>0.1.0-preview.5</Version>
         <PackageReadmeFile>README.md</PackageReadmeFile>
         <NoWarn>$(NoWarn);CS1591</NoWarn>
         <NuGetAudit>false</NuGetAudit>
         <AbpProjectType>module</AbpProjectType>
     </PropertyGroup>
+
+    <!-- 從已驗證的 Git 標籤去掉小寫 v，讓組件與 NuGet 相依套件共用同一版號。 -->
+    <PropertyGroup Condition="'$(MilestonesGitTag)' != ''">
+        <Version>$(MilestonesGitTag.Substring(1))</Version>
+    </PropertyGroup>
+
+    <!-- 無標籤仍可建置及測試。封裝時禁止使用 SDK 預設版號或與標籤不同的覆寫值。 -->
+    <Target Name="ValidateMilestonesPackageVersion" BeforeTargets="GenerateNuspec" Condition="'$(IsPackable)' == 'true'">
+        <Error Condition="'$(MilestonesGitTag)' == '' Or 'v$(Version)' != '$(MilestonesGitTag)' Or '$(PackageVersion)' != '$(Version)'"
+               Text="封裝須使用目前提交的版本標籤。請依 README.md 透過 eng/Get-PackageTag.ps1 取得 MilestonesGitTag。" />
+    </Target>
 
     <ItemGroup>
         <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" Visible="false" />

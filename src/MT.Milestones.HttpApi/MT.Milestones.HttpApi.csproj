@@ -3,6 +3,8 @@
   <Import Project="..\..\common.props" />
 
   <PropertyGroup>
+    <!-- 保留 HTTP API 專案參與方案建置，略過 NuGet 封裝。 -->
+    <IsPackable>false</IsPackable>
     <Nullable>enable</Nullable>
     <RootNamespace>MT.Milestones</RootNamespace>
   </PropertyGroup>
